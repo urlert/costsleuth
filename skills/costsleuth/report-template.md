@@ -32,6 +32,8 @@ Fill in the template below. Replace the guidance in *italics*; delete sections t
 
 *Then the top compute resources (≤ 5 rows) with spend, share and a one-phrase note, and 1–3 sentences on the trend: spikes, step changes and growth, with dates.*
 
+*Multi-tenant accounts, or when the user asks who the cost is for: add **Cost by database / tenant**. Show the top 10 by compute and storage with their share, then the long tail as one row. Say how compute was attributed (e.g. "by session database; idle time not allocated").*
+
 ## 3. Findings
 
 *Ranked by estimated monthly savings (low end), highest first. Number them F1, F2, …*

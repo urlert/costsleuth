@@ -3,7 +3,7 @@
 --           and how each changed vs. the previous window.
 -- Phase   : 2 (Compute resources). Patterns: SF1, SF4, SF14 (and the "why did it jump" breakdown)
 -- Views   : ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY (latency up to 3 h; attributed and
---           cloud-services columns up to 6 h)
+--           cloud-services columns up to 6 h); QUERY_METERING_HISTORY for [B]
 -- Params  : $LOOKBACK_DAYS (default 30)
 -- Output  : one row per warehouse: credits_compute, credits_cloud_services, credits_attributed_queries,
 --           idle_credits, idle_share, hours_running, uptime_share, prev_credits_compute,
@@ -12,7 +12,10 @@
 --           definition of idle). CREDITS_ATTRIBUTED_COMPUTE_QUERIES is NULL for Adaptive Warehouses;
 --           if hours_missing_attribution > 0, don't trust idle_* for that warehouse.
 --           credits_cloud_services here are before the daily 10% adjustment (see 01 [A]).
+--           Adaptive Warehouses have no per-query attribution, so [A] shows them as 100% idle:
+--           use [B] for them instead.
 
+-- [A] Spend, idle and uptime per warehouse, current vs. previous window.
 SELECT warehouse_name,
        SUM(IFF(start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE()), credits_used_compute, 0))               AS credits_compute,
        SUM(IFF(start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE()), credits_used_cloud_services, 0))        AS credits_cloud_services,
@@ -29,6 +32,21 @@ SELECT warehouse_name,
 FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY
 WHERE start_time >= DATEADD('day', -2 * $LOOKBACK_DAYS, CURRENT_DATE())
   AND start_time <  CURRENT_DATE()
+GROUP BY warehouse_name
+ORDER BY credits_compute DESC
+LIMIT 50;
+
+-- [B] Adaptive Warehouses (type ADAPTIVE in 03): credits per warehouse from QUERY_METERING_HISTORY,
+--     which has one row per query per metering hour (latency up to 1 h). An error or 0 rows
+--     means the account has no Adaptive Warehouses.
+SELECT warehouse_name,
+       COUNT(DISTINCT query_id)            AS queries,
+       COUNT(DISTINCT user_name)           AS users,
+       SUM(credits_used_compute)           AS credits_compute,
+       SUM(credits_used_cloud_services)    AS credits_cloud_services
+FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_METERING_HISTORY
+WHERE query_start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+  AND query_start_time <  CURRENT_DATE()
 GROUP BY warehouse_name
 ORDER BY credits_compute DESC
 LIMIT 50;

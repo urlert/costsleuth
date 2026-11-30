@@ -3,8 +3,11 @@
 --           how often it runs, and how much it scans and writes per run.
 -- Phase   : 4 (Pipeline patterns). Patterns: SF6, SF7, SF12 (write-only models), SF13
 -- Views   : ACCOUNT_USAGE.QUERY_HISTORY (45 min), QUERY_ATTRIBUTION_HISTORY (8 h) for [B]
--- Params  : $LOOKBACK_DAYS (default 30); $MODEL_IDENTIFIER for [C] (a node_id such as
---           model.my_project.fct_orders, or a table name)
+-- Params  : $QH_DAYS (query-history window; default = LOOKBACK_DAYS, smaller on large accounts);
+--           $QH_FILTER for [A]/[B] (default TRUE; on large accounts narrow it, e.g.
+--           user_name = 'DBT_SVC' or warehouse_name = 'TRANSFORM_WH', because detection scans
+--           query text); $MODEL_IDENTIFIER for [C] (a node_id such as model.my_project.fct_orders,
+--           or a table name)
 -- Output  : [A] <= 40 models · [B] <= 40 models (attributed credits) · [C] <= 60 runs of one model
 -- Notes   : Detection: dbt adds a JSON comment ({"app": "dbt", ..., "node_id": "model.x.y"}) to every
 --           query; on Snowflake it is APPENDED at the end of the query by default. Projects that
@@ -34,8 +37,9 @@ WITH dbt AS (
                WHEN '5XLARGE' THEN 256 WHEN '6XLARGE' THEN 512
            END AS est_credits
     FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
-    WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+    WHERE start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
       AND start_time <  CURRENT_DATE()
+      AND ($QH_FILTER)
       AND (query_text ILIKE '%"app": "dbt"%' OR query_text ILIKE '%"app":"dbt"%' OR query_tag ILIKE '%dbt%')
 )
 SELECT COALESCE(node_id, target_relation, '(unidentified)')                         AS model,
@@ -71,8 +75,9 @@ WITH dbt AS (
                '(unidentified)'
            ) AS model
     FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
-    WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+    WHERE start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
       AND start_time <  CURRENT_DATE()
+      AND ($QH_FILTER)
       AND (query_text ILIKE '%"app": "dbt"%' OR query_text ILIKE '%"app":"dbt"%' OR query_tag ILIKE '%dbt%')
 )
 SELECT d.model,
@@ -81,7 +86,7 @@ SELECT d.model,
 FROM dbt d
 JOIN SNOWFLAKE.ACCOUNT_USAGE.QUERY_ATTRIBUTION_HISTORY a
   ON a.query_id = d.query_id
- AND a.start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+ AND a.start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
 GROUP BY d.model
 ORDER BY attributed_credits DESC
 LIMIT 40;
@@ -100,7 +105,7 @@ SELECT start_time,
        partitions_total,
        partitions_scanned / NULLIF(partitions_total, 0)      AS scan_ratio
 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
-WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+WHERE start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
   AND start_time <  CURRENT_DATE()
   AND query_text ILIKE '%$MODEL_IDENTIFIER%'
   AND query_type IN ('CREATE_TABLE_AS_SELECT', 'MERGE', 'INSERT', 'DELETE', 'UPDATE')

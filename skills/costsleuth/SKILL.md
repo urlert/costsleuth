@@ -48,6 +48,8 @@ Ask everything you need in **one** message, with a proposed default for each ite
 - **Price per unit** (e.g. $ per Snowflake credit) and currency. If they don't know, use the playbook's default, and label every dollar figure as based on an assumed rate.
 - **Lookback window.** The default is 30 days. For "why did the bill jump?", compare the recent window with the one before it.
 - **Scope.** The whole account, or specific warehouses, teams or projects?
+- **Automation.** Does an automated cost tool or infrastructure-as-code (e.g. Terraform) manage compute settings? If so, fixes have to go through it.
+- **One-offs in flight.** Any backfills, migrations or load tests running now? They look like waste but end on their own.
 - Anything they already suspect. Check it, but don't let it narrow the search too early.
 
 Then run the playbook's read-only check. If the credentials can modify anything, stop and follow safety.md §2.

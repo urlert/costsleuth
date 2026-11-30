@@ -4,7 +4,7 @@
 -- Phase   : 6 (Storage). Patterns: SF12 (and SF6 for write-only dbt models)
 -- Views   : ACCOUNT_USAGE.TABLE_STORAGE_METRICS, TABLES, ACCESS_HISTORY (Enterprise Edition)
 -- Params  : $UNUSED_DAYS (default 90; ACCESS_HISTORY keeps 365 days); $MIN_TABLE_GB (default 10)
--- Output  : [A] <= 50 tables with no reads in the window · [B] fallback, <= 50 tables
+-- Output  : [A]/[A2] <= 50 tables with no reads in the window · [B] Standard Edition fallback, <= 50
 -- Notes   : This is the heaviest query in the suite (it flattens ACCESS_HISTORY). On large accounts,
 --           start with $UNUSED_DAYS = 30. Tables are matched by NAME: CREATE OR REPLACE gives a table
 --           a new ID each run, so ID matching would flag every rebuilt dbt table as unused.
@@ -58,6 +58,51 @@ SELECT b.fq_name,
        w.write_queries,
        w.last_write,
        b.table_owner
+FROM big b
+LEFT JOIN reads  r ON r.fq_name = b.fq_name
+LEFT JOIN writes w ON w.fq_name = b.fq_name
+WHERE r.fq_name IS NULL
+ORDER BY b.active_gb DESC
+LIMIT 50;
+
+-- [A2] Same as [A] when the role can't read TABLES (preflight [F]): candidates come from
+--      TABLE_STORAGE_METRICS only, so views/other object types can't be excluded by type and
+--      last-altered/owner aren't shown.
+WITH big AS (
+    SELECT UPPER(m.table_catalog || '.' || m.table_schema || '.' || m.table_name) AS fq_name,
+           m.is_transient,
+           m.active_bytes / POWER(1024, 3)                                         AS active_gb,
+           (m.time_travel_bytes + m.failsafe_bytes) / POWER(1024, 3)               AS tt_failsafe_gb,
+           m.table_created
+    FROM SNOWFLAKE.ACCOUNT_USAGE.TABLE_STORAGE_METRICS m
+    WHERE m.deleted = FALSE
+      AND m.active_bytes >= $MIN_TABLE_GB * POWER(1024, 3)
+), reads AS (
+    SELECT UPPER(o.value:"objectName"::STRING)   AS fq_name,
+           COUNT(DISTINCT ah.query_id)          AS read_queries
+    FROM SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY ah,
+         LATERAL FLATTEN(input => ah.base_objects_accessed) o
+    WHERE ah.query_start_time >= DATEADD('day', -$UNUSED_DAYS, CURRENT_DATE())
+      AND UPPER(o.value:"objectName"::STRING) IN (SELECT fq_name FROM big)
+    GROUP BY 1
+), writes AS (
+    SELECT UPPER(o.value:"objectName"::STRING)   AS fq_name,
+           COUNT(DISTINCT ah.query_id)          AS write_queries,
+           MAX(ah.query_start_time)             AS last_write
+    FROM SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY ah,
+         LATERAL FLATTEN(input => ah.objects_modified) o
+    WHERE ah.query_start_time >= DATEADD('day', -$UNUSED_DAYS, CURRENT_DATE())
+      AND UPPER(o.value:"objectName"::STRING) IN (SELECT fq_name FROM big)
+    GROUP BY 1
+)
+SELECT b.fq_name,
+       IFF(w.fq_name IS NULL, 'UNUSED (no reads, no writes)', 'WRITE-ONLY (written, never read)') AS status,
+       b.active_gb,
+       b.tt_failsafe_gb,
+       b.is_transient,
+       b.table_created,
+       w.write_queries,
+       w.last_write
 FROM big b
 LEFT JOIN reads  r ON r.fq_name = b.fq_name
 LEFT JOIN writes w ON w.fq_name = b.fq_name

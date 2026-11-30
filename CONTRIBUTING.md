@@ -60,8 +60,9 @@ Queries live in `platforms/<platform>/queries/NN_name.sql`. Every file starts wi
 ```
 
 Conventions:
-- **One question per file.** Related statements in the same file are labeled `-- [A] …`, `-- [B] …` and each ends with `;`.
-- **Placeholders** are `$UPPER_SNAKE` (e.g. `$LOOKBACK_DAYS`, `$WAREHOUSE_NAME`). The agent replaces them with literals. A human can run the same file in a worksheet after `SET LOOKBACK_DAYS = 30;`.
+- **One question per file.** Related statements in the same file are labeled `-- [A] …`, `-- [B] …` and each ends with `;`. A fallback variant of a part gets a digit: `-- [B2] …`. The runner addresses parts as `05A`, `09B2`.
+- **Placeholders** are `$UPPER_SNAKE` (e.g. `$LOOKBACK_DAYS`, `$WAREHOUSE_NAME`). The runner or the agent replaces them with literals. A human can run the same file in a worksheet after `SET LOOKBACK_DAYS = 30;`. New placeholders need a row in the playbook's placeholder table and a sample value in `tests/snowflake/test_sfrun.py`.
+- **Scale.** Anything that reads `QUERY_HISTORY` uses `$QH_DAYS` (and `$QH_FILTER` when it's heavy). Don't read `query_text` across the whole window: aggregate without it, then sample the text from the last day or fetch it by query ID.
 - **Fully qualified view names** (`SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`).
 - **Return platform units** (credits, DBUs, bytes). The agent converts to currency.
 - **Time-bound** every history view; aggregate; `LIMIT` ≤ 100 rows.
@@ -77,18 +78,24 @@ Conventions:
 
 ## Testing changes
 
-1. Validate packaging: `claude plugin validate . --strict`
+1. Run the offline checks (no Snowflake account needed):
+   ```bash
+   python3 -m unittest discover -s tests/snowflake        # runner, allowlist, every query part
+   pip install sqlglot && python3 tests/snowflake/lint_queries.py   # parse, verified columns, time bounds
+   claude plugin validate . --strict                       # packaging
+   ```
 2. Try the skill locally without installing:
    ```bash
    claude --plugin-dir .
    # then: "Investigate my Snowflake costs for the last 30 days"
    ```
-3. For query or pattern changes, run against a trial account seeded with [`tests/snowflake/`](tests/snowflake/) and check that the expected findings appear (and nothing that shouldn't).
+3. For query or pattern changes, run against a real account (read-only), or a trial account seeded with [`tests/snowflake/`](tests/snowflake/). Check that the expected findings appear, and nothing that shouldn't.
 
 ## Pull request checklist
 
 - [ ] No statement in the skill can modify state; fixes include rollbacks
 - [ ] New/changed queries have the header, are time-bounded and limited, and were run successfully (say against what edition)
 - [ ] Doc links for any view/column names you relied on
+- [ ] Unit tests and `lint_queries.py` pass; any new column has been verified in the docs and added to its list
 - [ ] `claude plugin validate . --strict` passes
 - [ ] SKILL.md stays short; details live in platform files

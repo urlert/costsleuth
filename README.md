@@ -12,7 +12,7 @@ costsleuth is an [Agent Skill](https://agentskills.io): a packaged method that t
 
 **Read-only by design.** costsleuth only reads usage and metadata views through a dedicated least-privilege role. It never changes anything. Every fix is code for you to review and run.
 
-**Status:** v0.1 preview. Snowflake is supported. The queries are checked against current Snowflake documentation and syntax-checked offline, and validation on live accounts is in progress ([test kit](tests/snowflake/)). Please [open an issue](https://github.com/urlert/costsleuth/issues) when something doesn't work on your account.
+**Status:** v0.2 preview. Snowflake is supported. The queries are checked against current Snowflake documentation, linted and tested offline, and have had a first run on a large production account ([feedback](https://github.com/urlert/costsleuth/issues/1)). More live validation is in progress ([test kit](tests/snowflake/)). Please [open an issue](https://github.com/urlert/costsleuth/issues) when something doesn't work on your account.
 
 ## What it finds
 
@@ -27,12 +27,13 @@ The agent follows the money from the bill down to specific warehouses, workloads
 | Hidden costs | Auto-clustering, search optimization, materialized views, tasks, Snowpipe, cloud services |
 | Storage | Unused tables, write-only pipelines, Time Travel and Fail-safe churn |
 
-The Snowflake module checks [15 waste patterns](skills/costsleuth/platforms/snowflake/patterns.md), including:
+The Snowflake module checks [20 waste patterns](skills/costsleuth/platforms/snowflake/patterns.md), including:
 - warehouses kept awake by BI tools polling them;
 - auto-suspend simulated against your real query arrival times;
 - dbt `table` models rebuilt every hour;
 - auto-clustering on tables nobody filters by;
-- permanent staging tables paying for Fail-safe on every rebuild.
+- permanent staging tables paying for Fail-safe on every rebuild;
+- jobs that time out every day after running for an hour.
 
 Each finding comes with the query that proves it, the fix with a rollback, and a savings **range** with stated assumptions. See an [example report](examples/snowflake-sample-report.md).
 
@@ -40,7 +41,7 @@ Each finding comes with the query that proves it, the fix with a rollback, and a
 
 | Platform | Status |
 |---|---|
-| Snowflake | ✅ v0.1 |
+| Snowflake | ✅ v0.2 |
 | Databricks | Planned |
 | BigQuery | Planned |
 | Others | Best effort: the agent applies the same method using the platform's docs |
@@ -78,7 +79,9 @@ mkdir -p .agents/skills && cp -R costsleuth/skills/costsleuth .agents/skills/
 
 The agent asks for anything missing (rate, window, scope), checks the credentials really are read-only, then works through the phases. It saves the report as `costsleuth-report-snowflake-<date>.md`.
 
-Tip: in Claude Code, allow `Bash(snow sql:*)` so you aren't asked to approve each query. The read-only role is what keeps that safe.
+The skill includes a small **query runner** (`scripts/sfrun.py`, which needs `pip install snowflake-connector-python`). It runs a phase's queries in one session, so SSO users log in once per batch, not once per query. It also enforces the read-only allowlist in code. Without it, the agent falls back to the Snowflake CLI or an MCP server.
+
+Tip: in Claude Code, allow `Bash(python3 *sfrun.py:*)` (or `Bash(snow sql:*)`) so you aren't asked to approve each batch. The read-only role is what keeps that safe.
 
 ## Safety, privacy and cost
 
@@ -100,11 +103,12 @@ skills/costsleuth/
 ├── savings.md               # how savings are estimated
 ├── report-template.md       # report structure
 └── platforms/snowflake/
-    ├── PLAYBOOK.md          # phases → queries, thresholds, fallbacks
-    ├── patterns.md          # waste-pattern catalog (SF1–SF15)
+    ├── PLAYBOOK.md          # phases → queries, thresholds, fallbacks, large-account mode
+    ├── patterns.md          # waste-pattern catalog (SF1–SF20)
     ├── setup.md             # read-only access setup
-    └── queries/             # 12 read-only SQL files
-tests/snowflake/             # plant known waste in a trial account; expected findings
+    ├── queries/             # 14 read-only SQL files
+    └── scripts/sfrun.py     # query runner: one session per batch, read-only allowlist in code
+tests/snowflake/             # offline tests and lint; real-account checklist; trial-account waste kit
 examples/                    # sample report
 ```
 

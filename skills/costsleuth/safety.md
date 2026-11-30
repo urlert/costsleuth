@@ -24,7 +24,7 @@ These rules apply to every statement and API call you make during an investigati
 
 Read-only is enforced in three layers. This file is the weakest of them:
 1. **The credentials** (the real guarantee): a dedicated role/user that can't modify anything. See the platform's `setup.md`.
-2. **The tool**: MCP servers that allow only certain statement types should be configured for read-only (the playbook shows how).
+2. **The tool**: the platform's query runner, where there is one (e.g. Snowflake's `scripts/sfrun.py`), refuses anything off the allowlist before it connects. MCP servers that allow only certain statement types should be configured for read-only (the playbook shows how).
 3. **These rules.**
 
 ## 2. Verify the credentials are read-only (preflight)

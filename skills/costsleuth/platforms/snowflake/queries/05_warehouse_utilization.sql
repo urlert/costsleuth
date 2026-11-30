@@ -4,7 +4,9 @@
 -- Phase   : 2 (Compute resources). Patterns: SF2, SF3, SF10, SF14
 -- Views   : ACCOUNT_USAGE.QUERY_HISTORY (latency up to 45 min), WAREHOUSE_LOAD_HISTORY (3 h,
 --           5-minute intervals), WAREHOUSE_EVENTS_HISTORY (3 h)
--- Params  : $LOOKBACK_DAYS (default 30); $WAREHOUSE_NAME for [C] and [D]
+-- Params  : $LOOKBACK_DAYS (default 30) for [B]/[D]; $QH_DAYS (query-history window) and
+--           $QH_FILTER (extra predicate, default TRUE, e.g. warehouse_name IN ('A','B')) for [A];
+--           $QH_DAYS and $WAREHOUSE_NAME for [C]; $WAREHOUSE_NAME for [D]
 -- Output  : [A]/[B] one row per warehouse · [C] one row per cluster · [D] event counts
 -- Notes   : Times in QUERY_HISTORY are milliseconds. "Small" thresholds below are heuristics
 --           (PLAYBOOK §Rules of thumb), not Snowflake rules.
@@ -32,9 +34,10 @@ SELECT warehouse_name,
        SUM(queued_overload_time) / 3.6e6                               AS queued_overload_hours,
        SUM(queued_provisioning_time) / 3.6e6                           AS queued_provisioning_hours
 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
-WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+WHERE start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
   AND start_time <  CURRENT_DATE()
   AND warehouse_size IS NOT NULL
+  AND ($QH_FILTER)
 GROUP BY warehouse_name
 ORDER BY exec_hours DESC
 LIMIT 50;
@@ -64,7 +67,7 @@ SELECT cluster_number,
        COUNT(DISTINCT DATE_TRUNC('hour', start_time))   AS active_hours
 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
 WHERE warehouse_name = '$WAREHOUSE_NAME'
-  AND start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+  AND start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
   AND start_time <  CURRENT_DATE()
   AND cluster_number IS NOT NULL
 GROUP BY cluster_number

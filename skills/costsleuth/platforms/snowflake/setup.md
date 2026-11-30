@@ -125,6 +125,27 @@ snow connection test -c costsleuth
 
 Tell the agent to use the `costsleuth` connection. The playbook explains how it runs queries.
 
+#### The costsleuth runner (recommended)
+
+The skill ships a small query runner, `scripts/sfrun.py`, that uses the **same `costsleuth` connection** (it reads `connections.toml`). It runs a batch of queries in one session, enforces the read-only allowlist in code, and returns compact results. It needs the Snowflake Python connector:
+
+```bash
+pip install snowflake-connector-python      # or let the agent run it via: uv run --with snowflake-connector-python ...
+python3 <skill folder>/platforms/snowflake/scripts/sfrun.py -c costsleuth 00A   # quick test
+```
+
+Keep the connection in `connections.toml`. The Python connector's support for `[connections.<name>]` sections in `config.toml` isn't documented.
+
+#### SSO (browser login)
+
+If your organization requires SSO, set `authenticator = "externalbrowser"` in the connection. The runner logs in once per call, which is one call per phase, not per query. To avoid a browser prompt on every call, an account admin can allow the login token to be cached:
+
+```sql
+ALTER ACCOUNT SET ALLOW_ID_TOKEN = TRUE;   -- default FALSE; ACCOUNTADMIN
+```
+
+With that set, the Python connector (5.0+) caches the token by default (`client_store_temporary_credential`): in the OS keychain on macOS and Windows, and in a `0600` file under `~/.cache/snowflake/` on Linux. That is a credential stored on your machine, so whether to enable it is your security team's call. The key-pair service user above avoids the question entirely.
+
 ### Option B: Snowflake-managed MCP server (Claude Desktop / claude.ai, or any MCP client)
 
 Snowflake hosts an MCP server object in your account. Its `SYSTEM_EXECUTE_SQL` tool runs SQL with `read_only: true`, which allows only read operations. Snowflake documents this setup in [Snowflake-managed MCP server](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-mcp).

@@ -21,6 +21,11 @@ Thresholds here are **rules of thumb that tell you where to look**, not verdicts
 | [SF13](#sf13-excess-time-travel--fail-safe-on-churny-tables) | Excess Time Travel / Fail-safe on churny tables | 10 [B][C] |
 | [SF14](#sf14-devtest-on-production-sized-compute) | Dev/test on production-sized compute | 02, 03, 05 |
 | [SF15](#sf15-heavy-etl-better-suited-to-another-engine-advisory) | Heavy ETL better suited to another engine (advisory) | 06, 08 |
+| [SF16](#sf16-failed-timed-out-and-cancelled-queries) | Failed, timed-out and cancelled queries | 12 [A][B][C] |
+| [SF17](#sf17-an-automated-tool-manages-warehouse-settings) | An automated tool manages warehouse settings | 03 [D][E] |
+| [SF18](#sf18-dynamic-tables-refreshing-more-than-they-are-used) | Dynamic tables refreshing more than they're used | 09 [G][C] |
+| [SF19](#sf19-query-acceleration-costs-more-than-it-saves) | Query Acceleration costs more than it saves | 09 [A][H] |
+| [SF20](#sf20-backfill-or-one-off-running-at-full-rate) | Backfill or one-off running at full rate | 02 [A], 04 [A][C] |
 
 ---
 
@@ -47,7 +52,12 @@ low  = high − (cycles[new] − cycles[current]) × 60 s / 3600 × credits_per_
 ```
 Cross-check: `high` can't exceed the warehouse's `idle_credits` from `02` (normalized).
 
-**Watch out for:** The local disk cache is lost on suspend, so the first queries after a resume run slower. A setting below 60 s rarely helps, because each resume bills at least 60 s. The simulation models one cluster; multi-cluster warehouses suspend clusters individually.
+**Watch out for:**
+- The local disk cache is lost on suspend, so the first queries after a resume run slower.
+- A setting below 60 s rarely helps, because each resume bills at least 60 s.
+- The simulation models one cluster; multi-cluster warehouses suspend clusters individually.
+- **Adaptive Warehouses** (`type = ADAPTIVE`) have no per-query attribution. `02 [A]` shows them as 100% idle, which is wrong. Use `02 [B]`; SF1 and SF2 don't apply to them.
+- If an automated tool manages the warehouse (SF17), change the tool's policy, not the setting.
 
 ## SF2. Oversized warehouse
 
@@ -315,7 +325,7 @@ Changes take effect as the old data ages out (Fail-safe: 7 days).
 
 **Savings formula:** Combine SF1 and SF2 for these warehouses, overlap-adjusted.
 
-**Watch out for:** Shared "dev" warehouses that actually run production jobs. Check the users first.
+**Watch out for:** The reverse case: a warehouse *named* dev/test that runs production work. Check `04 [C]` for scheduled service users (dbt, orchestrators, BI) with steady cadences. If they're there, don't downsize it. Report it as a naming/ownership issue: move the production jobs to a production warehouse, then right-size both.
 
 ## SF15. Heavy ETL better suited to another engine (advisory)
 
@@ -330,3 +340,105 @@ Changes take effect as the old data ages out (Fail-safe: 7 days).
 **Savings formula:** Don't put a number in the headline total. Give the current cost as the ceiling, and list migration effort, egress and operational costs. Confidence: Low.
 
 **Watch out for:** Re-platforming is rarely the first fix. Present it last.
+
+## SF16. Failed, timed-out and cancelled queries
+
+**Symptoms:** `12 [A]` shows material `est_credits` (or attributed credits in `12 [C]`) in the `timeout`, `canceled` or `error` classes. In `12 [B]`, fingerprints fail again and again with a high `failure_rate`, often after running a long time (`avg_exec_s_before_failing`).
+
+**How to confirm:**
+- The same fingerprint fails on a schedule. A daily job that runs 55 minutes and then hits a 1-hour timeout is pure waste.
+- Retry loops: many failures in a short time from one user.
+- BI queries cancelled by users or by tool-side timeouts after scanning a lot.
+
+Check whether the failures are recent (`last_start`), and whether a later run succeeds (`all_runs` vs. `failures`).
+
+**Fix:**
+- **Fail fast.** Set a statement timeout close to the job's normal runtime, so a stuck run costs minutes instead of hours:
+  ```sql
+  ALTER WAREHOUSE <wh> SET STATEMENT_TIMEOUT_IN_SECONDS = <value>;  -- or ALTER USER <svc_user> SET ...
+  -- Rollback: ALTER WAREHOUSE <wh> SET STATEMENT_TIMEOUT_IN_SECONDS = <current>;
+  ```
+- **Fix the cause:** the query, its data volume, or a lock or dependency.
+- **Stop retrying deterministic errors:** cap retries in the orchestrator or BI tool.
+- **Disable jobs whose output no longer exists or isn't used.**
+
+**Savings formula:**
+```
+avoidable = credits of failed runs of recurring failing fingerprints (12 [B]/[C])
+high = 0.9 × avoidable            # the failure is fixed or the job is removed
+low  = time saved by failing fast = failures × (avg_exec_s_before_failing − new_timeout_s) / 3600 × credits/hour
+```
+If no fix is known yet, report `low` only, at Medium confidence.
+
+**Watch out for:**
+- A lower timeout also kills legitimate long runs. Base it on the successful runs' durations, not on the failures'.
+- Cancellations by humans in ad-hoc tools are normal. Focus on recurring, automated failures.
+
+## SF17. An automated tool manages warehouse settings
+
+**Symptoms:** In `03 [D]`, one service user or role (a third-party cost optimizer, Terraform or another IaC pipeline, a scheduler) accounts for most `ALTER_WAREHOUSE`, `RESIZE_WAREHOUSE` or `SUSPEND_WAREHOUSE`/`RESUME_WAREHOUSE` events, often around the clock.
+
+**How to confirm:**
+- Name the user or tool, its warehouses, and how often it changes them (`events`, `first_event`/`last_event`).
+- Ask the user (it's also a preflight question) whether they run such a tool, or manage warehouses with IaC.
+
+**Fix:** Don't recommend changing settings the tool will override, or that Terraform will revert on its next apply. Recommend changing the tool's policy or the IaC code instead, and name the setting and value.
+
+If the tool itself burns credits (constant resizes, or resumes just to probe), report that as its own finding, with the events as evidence.
+
+**Savings formula:** The same formulas as the underlying pattern (SF1, SF2, SF10), applied through the tool. Confidence drops one level if the tool's behavior isn't documented.
+
+**Watch out for:** Two tools fighting each other, e.g. an optimizer resizing while Terraform resets the size. That shows up as alternating events from two users.
+
+## SF18. Dynamic tables refreshing more than they're used
+
+**Symptoms:** In `09 [G]`:
+- high `attributed_credits` or `refresh_hours` for a dynamic table;
+- mostly `full_refreshes` where incremental refresh was expected;
+- a `target_lag_sec` far shorter than anyone needs the data (e.g. 1 minute for a dashboard viewed daily);
+- many `failed_refreshes`.
+
+**How to confirm:** `09 [C]` with the dynamic tables' qualified names shows how often they're actually read, and by whom. Full refreshes usually come from query constructs that block incremental refresh; check the definition in Snowsight.
+
+**Fix:**
+```sql
+ALTER DYNAMIC TABLE <dt> SET TARGET_LAG = '<longer lag, e.g. 1 hour>';   -- Rollback: SET TARGET_LAG = '<current>'
+ALTER DYNAMIC TABLE <dt> SUSPEND;                                        -- unused: Rollback: ALTER DYNAMIC TABLE <dt> RESUME;
+```
+Also: rewrite the query so it can refresh incrementally, and run it on an appropriately sized warehouse.
+
+**Savings formula:** "Lower frequency" in savings.md: cost per refresh × (current refreshes − refreshes at the new lag). For unused dynamic tables, the whole refresh cost (Medium confidence).
+
+**Watch out for:** Downstream dynamic tables. A longer lag upstream delays everything downstream; check `09 [G]` for the chain before changing it.
+
+## SF19. Query Acceleration costs more than it saves
+
+**Symptoms:** In `09 [A]`, `QUERY_ACCELERATION` credits are material for a warehouse. `09 [H]` shows them coming from few `accelerated_fingerprints`, or from scheduled jobs rather than interactive queries.
+
+**How to confirm:** Compare `qas_credits` with the accelerated queries' `accelerated_exec_hours` × the warehouse's credits/hour. If the service costs about as much as the warehouse time it's accelerating, it isn't paying off. A high `median_upper_limit_scale_factor` with small gains suggests the max scale factor is set too high.
+
+**Fix:**
+```sql
+ALTER WAREHOUSE <wh> SET QUERY_ACCELERATION_MAX_SCALE_FACTOR = <lower, e.g. 2>;  -- Rollback: = <current>
+ALTER WAREHOUSE <wh> SET ENABLE_QUERY_ACCELERATION = FALSE;                     -- Rollback: = TRUE
+```
+For a few heavy scheduled jobs, a separate, right-sized warehouse is often cheaper than acceleration.
+
+**Savings formula:** savings.md "Serverless or background feature removed". `low` subtracts the extra warehouse time the accelerated queries would need without the service; estimate it as their `accelerated_exec_hours` × credits/hour × 0.5 unless you know better.
+
+**Watch out for:** Interactive dashboards with latency targets. Agree on acceptable runtimes first.
+
+## SF20. Backfill or one-off running at full rate
+
+**Symptoms:** In `02 [A]`, a warehouse whose `first_hour_seen` falls inside the window (or with a big jump vs. `prev_credits_compute`) runs most hours at a high rate. `04 [C]` shows one job or user doing the work. Typical causes are a migration, a backfill, a reprocessing job, or a load test someone forgot.
+
+**How to confirm:** Check `03 [E]` for who created or resized the warehouse, and when. Ask the user (it's a preflight question) about backfills or migrations in flight.
+
+**Fix:** This is usually not a configuration fix. Recommend:
+- confirm the end date with the owner, and put it in the report;
+- add a resource monitor with a quota that covers the planned work;
+- suspend and resize the warehouse back once the work is done.
+
+**Savings formula:** Don't count it as ongoing savings. Report the run-rate ("$X/day until it ends"), and the savings only if the work is finished but the compute keeps running.
+
+**Watch out for:** Mistaking legitimate growth for a one-off. Ask before calling it temporary.

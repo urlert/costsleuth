@@ -1,6 +1,12 @@
 # Snowflake test kit
 
-There are two ways to test:
+**Offline checks** need no account. Run them before every change:
+```bash
+python3 -m unittest discover -s tests/snowflake                  # runner, allowlist, every query part
+pip install sqlglot && python3 tests/snowflake/lint_queries.py   # parse, verified columns, time bounds
+```
+
+There are two ways to test against Snowflake:
 - **On a real account**, read-only, with no seeding.
 - **On a trial account**, where `seed_waste.sql` plants known waste so you can check that costsleuth finds each problem and doesn't report things that aren't there.
 
@@ -9,7 +15,12 @@ There are two ways to test:
 Don't run `seed_waste.sql` here.
 
 1. Complete [setup.md](../../skills/costsleuth/platforms/snowflake/setup.md). Use the service user if you can, or the "own user" alternative for a trial.
-2. Run `check_assumptions.sql` and save the output. It checks what the docs don't state, and contains no business data.
+2. Run `check_assumptions.sql` and save the output. It checks what the docs don't state, and contains no business data:
+   ```bash
+   python3 skills/costsleuth/platforms/snowflake/scripts/sfrun.py -c costsleuth --format table \
+     --sql "$(cat tests/snowflake/check_assumptions.sql)"
+   # or: snow sql -c costsleuth --stdin < tests/snowflake/check_assumptions.sql
+   ```
 3. Ask your agent: *"Investigate my Snowflake costs for the last 30 days."*
 4. Check the report:
    - [ ] The total credits for the period match **Snowsight → Admin → Cost Management** for the same dates (allow for today being excluded).

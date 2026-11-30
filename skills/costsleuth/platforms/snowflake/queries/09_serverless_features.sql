@@ -2,14 +2,15 @@
 -- Purpose : Hidden costs: serverless and background features (auto-clustering, search optimization,
 --           materialized views, serverless tasks, Snowpipe, replication, query acceleration, AI
 --           services, ...), whether the tables they maintain are actually read, and cloud services.
--- Phase   : 5 (Hidden costs). Patterns: SF8, SF9, SF11
+-- Phase   : 5 (Hidden costs). Patterns: SF8, SF9, SF11, SF18, SF19
 -- Views   : ACCOUNT_USAGE.METERING_HISTORY, AUTOMATIC_CLUSTERING_HISTORY, SEARCH_OPTIMIZATION_HISTORY
 --           (Enterprise), MATERIALIZED_VIEW_REFRESH_HISTORY (Enterprise), TABLES, ACCESS_HISTORY
 --           (Enterprise), PIPE_USAGE_HISTORY, METERING_DAILY_HISTORY, QUERY_HISTORY
--- Params  : $LOOKBACK_DAYS (default 30); $TABLE_NAMES for [C]: a quoted, comma-separated list of
---           fully qualified names from [B], e.g. 'DB.SCHEMA.T1', 'DB.SCHEMA.T2'
--- Output  : [A] <= 50 entities · [B] <= 25 tables · [C] one row per table · [D] one row
---           · [E] <= 25 rows · [F] <= 25 pipes
+-- Params  : $LOOKBACK_DAYS (default 30); $QH_DAYS for [E]/[H]; $TABLE_NAMES for [C]: a quoted,
+--           comma-separated list of uppercase fully qualified names from [B]/[G], e.g.
+--           'DB.SCHEMA.T1', 'DB.SCHEMA.T2'
+-- Output  : [A] <= 50 entities · [B]/[B2] <= 25 tables · [C] one row per table · [D] one row
+--           · [E] <= 25 rows · [F] <= 25 pipes · [G] <= 25 dynamic tables · [H] <= 25 warehouses
 -- Notes   : Run [A] first; run [B]-[F] only for the service types that matter in [A] / 01 [A].
 --           If [B] fails on an Enterprise-only view, remove that UNION branch and note the gap.
 --           Some views document CREDITS_USED as VARCHAR, hence ::FLOAT.
@@ -72,6 +73,43 @@ LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.TABLES t
 ORDER BY f.credits DESC
 LIMIT 25;
 
+-- [B2] Fallback for [B] when the role can't read TABLES (preflight [F]): table size from
+--      TABLE_STORAGE_METRICS instead; clustering key and last-altered aren't available.
+WITH feature_cost AS (
+    SELECT 'AUTO_CLUSTERING' AS feature, table_id AS object_id,
+           database_name || '.' || schema_name || '.' || table_name AS fq_name,
+           SUM(credits_used::FLOAT) AS credits,
+           SUM(num_bytes_reclustered) / POWER(1024, 4) AS tb_reclustered
+    FROM SNOWFLAKE.ACCOUNT_USAGE.AUTOMATIC_CLUSTERING_HISTORY
+    WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE()) AND start_time < CURRENT_DATE()
+    GROUP BY 1, 2, 3
+    UNION ALL
+    SELECT 'SEARCH_OPTIMIZATION', base_table_id,
+           database_name || '.' || schema_name || '.' || base_table_name,
+           SUM(credits_used::FLOAT), NULL
+    FROM SNOWFLAKE.ACCOUNT_USAGE.SEARCH_OPTIMIZATION_HISTORY
+    WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE()) AND start_time < CURRENT_DATE()
+    GROUP BY 1, 2, 3
+    UNION ALL
+    SELECT 'MATERIALIZED_VIEW', table_id,
+           database_name || '.' || schema_name || '.' || table_name,
+           SUM(credits_used::FLOAT), NULL
+    FROM SNOWFLAKE.ACCOUNT_USAGE.MATERIALIZED_VIEW_REFRESH_HISTORY
+    WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE()) AND start_time < CURRENT_DATE()
+    GROUP BY 1, 2, 3
+)
+SELECT f.feature,
+       UPPER(f.fq_name)                                            AS fq_name,
+       f.credits,
+       f.tb_reclustered,
+       m.active_bytes / POWER(1024, 4)                             AS table_tb,
+       f.tb_reclustered / NULLIF(m.active_bytes / POWER(1024, 4), 0) AS times_reclustered
+FROM feature_cost f
+LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.TABLE_STORAGE_METRICS m
+       ON m.id = f.object_id
+ORDER BY f.credits DESC
+LIMIT 25;
+
 -- [C] Are those tables read? (Enterprise: ACCESS_HISTORY.) Matched by NAME, not ID, because
 --     CREATE OR REPLACE gives a table a new ID. Reads include ETL reads; check who reads.
 WITH acc AS (
@@ -127,7 +165,7 @@ SELECT query_type,
        AVG(compilation_time) / 1000               AS avg_compile_s,
        COUNT_IF(warehouse_size IS NULL)           AS queries_without_warehouse
 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
-WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+WHERE start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
   AND start_time <  CURRENT_DATE()
 GROUP BY query_type, user_name
 ORDER BY cloud_services_credits DESC
@@ -146,4 +184,60 @@ WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
   AND start_time <  CURRENT_DATE()
 GROUP BY pipe_name
 ORDER BY credits DESC
+LIMIT 25;
+
+-- [G] Dynamic tables (SF18): refreshes, how they refresh, and what they cost. Dynamic tables refresh
+--     on a user warehouse, so their cost sits inside warehouse spend: credits come from joining
+--     QUERY_ATTRIBUTION_HISTORY on QUERY_ID (without it, use refresh_hours x credits/hour).
+--     NO_DATA refreshes use cloud services only. Check reads with [C] (pass the qualified names).
+WITH r AS (
+    SELECT qualified_name, query_id, state, refresh_action, refresh_trigger, target_lag_sec,
+           refresh_start_time, refresh_end_time
+    FROM SNOWFLAKE.ACCOUNT_USAGE.DYNAMIC_TABLE_REFRESH_HISTORY
+    WHERE refresh_start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+      AND refresh_start_time <  CURRENT_DATE()
+)
+SELECT r.qualified_name,
+       COUNT(*)                                                                  AS refreshes,
+       COUNT_IF(r.refresh_action = 'FULL')                                       AS full_refreshes,
+       COUNT_IF(r.refresh_action IN ('INCREMENTAL', 'CUSTOM_INCREMENTAL'))       AS incremental_refreshes,
+       COUNT_IF(r.refresh_action = 'NO_DATA')                                    AS no_data_refreshes,
+       COUNT_IF(r.state IN ('FAILED', 'UPSTREAM_FAILED', 'CANCELLED'))           AS failed_refreshes,
+       MIN(r.target_lag_sec)                                                     AS target_lag_sec,
+       SUM(DATEDIFF('second', r.refresh_start_time, r.refresh_end_time)) / 3600  AS refresh_hours,
+       SUM(a.credits_attributed_compute)                                         AS attributed_credits
+FROM r
+LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.QUERY_ATTRIBUTION_HISTORY a
+       ON a.query_id = r.query_id
+      AND a.start_time >= DATEADD('day', -$LOOKBACK_DAYS - 1, CURRENT_DATE())
+GROUP BY r.qualified_name
+ORDER BY attributed_credits DESC NULLS LAST, refresh_hours DESC
+LIMIT 25;
+
+-- [H] Query Acceleration Service (SF19): QAS credits per warehouse next to what was accelerated.
+--     Both sides cover $QH_DAYS so they compare like for like (09 [A] has the full-window credits).
+WITH qas AS (
+    SELECT warehouse_name, SUM(credits_used) AS qas_credits
+    FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_ACCELERATION_HISTORY
+    WHERE start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
+      AND start_time <  CURRENT_DATE()
+    GROUP BY warehouse_name
+), accelerated AS (
+    SELECT warehouse_name,
+           COUNT(*)                                                    AS accelerated_queries,
+           COUNT(DISTINCT query_parameterized_hash)                    AS accelerated_fingerprints,
+           SUM(query_acceleration_bytes_scanned) / POWER(1024, 4)      AS qas_tb_scanned,
+           SUM(execution_time) / 3.6e6                                 AS accelerated_exec_hours,
+           MEDIAN(query_acceleration_upper_limit_scale_factor)         AS median_upper_limit_scale_factor
+    FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
+    WHERE start_time >= DATEADD('day', -$QH_DAYS, CURRENT_DATE())
+      AND start_time <  CURRENT_DATE()
+      AND query_acceleration_partitions_scanned > 0
+    GROUP BY warehouse_name
+)
+SELECT q.warehouse_name, q.qas_credits, a.accelerated_queries, a.accelerated_fingerprints,
+       a.qas_tb_scanned, a.accelerated_exec_hours, a.median_upper_limit_scale_factor
+FROM qas q
+LEFT JOIN accelerated a ON a.warehouse_name = q.warehouse_name
+ORDER BY q.qas_credits DESC
 LIMIT 25;

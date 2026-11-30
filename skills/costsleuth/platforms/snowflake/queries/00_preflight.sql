@@ -1,14 +1,14 @@
 -- costsleuth · snowflake · 00_preflight.sql
--- Purpose : Confirm identity and read-only access, check which usage views are available
---           (edition/privilege dependent), and how fresh the data is.
+-- Purpose : Confirm identity and read-only access, find out which usage views this role can read
+--           (privileges and edition vary), and measure how fresh and how big the data is.
 -- Phase   : 0 (Preflight)
--- Views   : SHOW GRANTS; ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY, QUERY_HISTORY,
---           QUERY_ATTRIBUTION_HISTORY, ACCESS_HISTORY, SESSIONS;
---           ORGANIZATION_USAGE.USAGE_IN_CURRENCY_DAILY (optional)
+-- Views   : SHOW GRANTS; ACCOUNT_USAGE.* (probes); ORGANIZATION_USAGE.USAGE_IN_CURRENCY_DAILY (optional)
 -- Params  : $ROLE_NAME (the primary role returned by [A]); $LOOKBACK_DAYS (default 30)
 -- Output  : see each part.
--- Notes   : Run [A] and [B] first. If [A] or [B] fails the read-only check (PLAYBOOK §0),
---           stop and follow safety.md §2. Parts [D]–[F] may fail; that only selects fallbacks.
+-- Notes   : Run [A] first, then [B] on its own with a short timeout (runner: --timeout 60).
+--           SHOW GRANTS can hang on roles with very many grants; if it times out, follow the
+--           "couldn't verify" path in PLAYBOOK §Phase 0. Then run [C]-[F] (and [G] optionally)
+--           together. Failures in [D]-[G] are expected on some accounts: they only select fallbacks.
 
 -- [A] Who am I? secondary_roles must be empty: {"roles":"","value":""} or similar with no roles.
 --     If it lists roles or "ALL", the session may hold write privileges (PLAYBOOK §0).
@@ -25,34 +25,55 @@ SELECT CURRENT_ORGANIZATION_NAME() AS organization_name,
 -- [B] What can the primary role do? Expected (setup.md): USAGE on the costsleuth warehouse,
 --     USAGE on DATABASE_ROLE SNOWFLAKE.*_VIEWER (or IMPORTED PRIVILEGES on SNOWFLAKE),
 --     MONITOR USAGE on ACCOUNT. Anything that writes or administers -> not read-only.
+--     Time-limit this (60 s). On roles with thousands of grants it may never return.
 SHOW GRANTS TO ROLE $ROLE_NAME;
 
--- [C] Core usage data: reachable, and how fresh? (latency: metering up to 3-6 h, queries up to 45 min)
+-- [C] Core usage data: reachable, how fresh, and how big? rows_per_day for QUERY_HISTORY decides
+--     whether to use large-account mode (PLAYBOOK §Large accounts).
+--     Latency: metering up to 3-6 h, queries up to 45 min.
 SELECT 'WAREHOUSE_METERING_HISTORY' AS view_name,
-       MIN(start_time) AS earliest, MAX(start_time) AS latest, COUNT(*) AS rows_in_window
+       MIN(start_time) AS earliest, MAX(start_time) AS latest, COUNT(*) AS rows_in_window,
+       COUNT(*) / $LOOKBACK_DAYS AS rows_per_day
 FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY
 WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
 UNION ALL
-SELECT 'QUERY_HISTORY', MIN(start_time), MAX(start_time), COUNT(*)
+SELECT 'QUERY_HISTORY', MIN(start_time), MAX(start_time), COUNT(*), COUNT(*) / $LOOKBACK_DAYS
 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
 WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE());
 
--- [D] Per-query credit attribution available? (data from mid-Aug 2024; latency up to 8 h;
---     excludes queries <= ~100 ms and idle time). Error or 0 rows -> use estimate fallbacks.
+-- [D] Per-query credit attribution populated? (data from mid-Aug 2024; latency up to 8 h;
+--     excludes queries <= ~100 ms, idle time and Adaptive Warehouses). 0 rows -> estimate fallbacks.
 SELECT COUNT(*) AS rows_last_7d, MAX(start_time) AS latest
 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_ATTRIBUTION_HISTORY
 WHERE start_time >= DATEADD('day', -7, CURRENT_DATE());
 
--- [E] ACCESS_HISTORY available? (Enterprise Edition or higher). Error, or 0 rows while
+-- [E] ACCESS_HISTORY populated? (Enterprise Edition or higher). Error, or 0 rows while
 --     QUERY_HISTORY has rows -> treat as unavailable: no read-based checks (SF8 reads, SF9, SF12).
 SELECT COUNT(*) AS rows_last_1d, MAX(query_start_time) AS latest
 FROM SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY
 WHERE query_start_time >= DATEADD('day', -1, CURRENT_DATE());
 
--- [F] SESSIONS available? (needs SNOWFLAKE.SECURITY_VIEWER; optional). Enables client-tool attribution.
-SELECT COUNT(*) AS rows_last_1d
-FROM SNOWFLAKE.ACCOUNT_USAGE.SESSIONS
-WHERE created_on >= DATEADD('day', -1, CURRENT_DATE());
+-- [F] Which views can this role read? One cheap probe per view (LIMIT 0 reads no data).
+--     Each probe succeeds or fails on its own; record the failures and use the fallbacks in
+--     PLAYBOOK §Phase 0 (e.g. no TABLES -> 09 [B2], 10 [B2], 11 [A2]).
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.METERING_DAILY_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.METERING_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_LOAD_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_EVENTS_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_METERING_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.TABLES LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.TABLE_STORAGE_METRICS LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.STORAGE_USAGE LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.DATABASE_STORAGE_USAGE_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.DATA_TRANSFER_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.AUTOMATIC_CLUSTERING_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.SEARCH_OPTIMIZATION_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.MATERIALIZED_VIEW_REFRESH_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.DYNAMIC_TABLE_REFRESH_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_ACCELERATION_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.SERVERLESS_TASK_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.PIPE_USAGE_HISTORY LIMIT 0;
+SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.SESSIONS LIMIT 0;
 
 -- [G] Optional: actual effective price per unit, if the role can read organization billing data
 --     (usually it can't; that's fine, ask the user instead). Latency up to 72 h.

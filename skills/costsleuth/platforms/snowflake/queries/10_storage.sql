@@ -5,7 +5,7 @@
 -- Views   : ACCOUNT_USAGE.DATABASE_STORAGE_USAGE_HISTORY (3 h), TABLE_STORAGE_METRICS (90 min),
 --           TABLES (90 min)
 -- Params  : $LOOKBACK_DAYS (default 30) for [A]
--- Output  : [A] <= 30 databases · [B] <= 50 tables · [C] <= 30 table names
+-- Output  : [A] <= 30 databases · [B]/[B2] <= 50 tables · [C] <= 30 table names
 -- Notes   : [B] reads a current-state snapshot, so it has no time bound (safety.md §3 exception).
 --           It includes dropped tables still billed for Time Travel / Fail-safe (deleted = TRUE).
 --           Churn signal: (time_travel + failsafe) / active >> 1 means the table is rewritten often
@@ -46,6 +46,25 @@ SELECT m.table_catalog || '.' || m.table_schema || '.' || m.table_name          
 FROM SNOWFLAKE.ACCOUNT_USAGE.TABLE_STORAGE_METRICS m
 LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.TABLES t
        ON t.table_id = m.id
+ORDER BY total_tb DESC
+LIMIT 50;
+
+-- [B2] Fallback for [B] when the role can't read TABLES (preflight [F]): the storage split only;
+--      Time Travel retention days, table type and last-altered aren't available.
+SELECT m.table_catalog || '.' || m.table_schema || '.' || m.table_name                AS fq_name,
+       m.id                                                                            AS table_id,
+       m.is_transient,
+       m.deleted,
+       m.table_created,
+       m.table_dropped,
+       m.active_bytes             / POWER(1024, 4)                                     AS active_tb,
+       m.time_travel_bytes        / POWER(1024, 4)                                     AS time_travel_tb,
+       m.failsafe_bytes           / POWER(1024, 4)                                     AS failsafe_tb,
+       m.retained_for_clone_bytes / POWER(1024, 4)                                     AS clone_retained_tb,
+       (m.active_bytes + m.time_travel_bytes + m.failsafe_bytes + m.retained_for_clone_bytes)
+                                  / POWER(1024, 4)                                     AS total_tb,
+       (m.time_travel_bytes + m.failsafe_bytes) / NULLIF(m.active_bytes, 0)            AS churn_ratio
+FROM SNOWFLAKE.ACCOUNT_USAGE.TABLE_STORAGE_METRICS m
 ORDER BY total_tb DESC
 LIMIT 50;
 
