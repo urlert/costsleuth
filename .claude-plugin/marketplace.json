@@ -1,0 +1,17 @@
+{
+  "name": "costsleuth",
+  "owner": {
+    "name": "URLert LLC",
+    "url": "https://github.com/urlert"
+  },
+  "metadata": {
+    "description": "costsleuth: open-source skills for investigating data platform costs."
+  },
+  "plugins": [
+    {
+      "name": "costsleuth",
+      "source": "./",
+      "description": "Investigate data platform costs (Snowflake first): find where the money goes, why, and how much could be saved."
+    }
+  ]
+}

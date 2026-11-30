@@ -1,0 +1,20 @@
+{
+  "name": "costsleuth",
+  "version": "0.1.0",
+  "description": "Investigate data platform costs (Snowflake first): find where the money goes, why, and how much could be saved. Read-only; produces a prioritized report with estimated savings.",
+  "author": {
+    "name": "URLert LLC",
+    "url": "https://github.com/urlert"
+  },
+  "homepage": "https://github.com/urlert/costsleuth",
+  "repository": "https://github.com/urlert/costsleuth",
+  "license": "Apache-2.0",
+  "keywords": [
+    "snowflake",
+    "finops",
+    "cost-optimization",
+    "data-engineering",
+    "dbt",
+    "data-warehouse"
+  ]
+}

@@ -1,0 +1,123 @@
+# costsleuth
+
+**Open-source AI skills for investigating data platform costs.** Find where the money goes, why, and how much you could save.
+
+costsleuth is an [Agent Skill](https://agentskills.io): a packaged method that teaches an AI agent (Claude Code, Claude Desktop, Codex, Cursor, Copilot, Devin, …) to investigate your data platform's bill the way a senior data engineer would. It produces a short, prioritized report with evidence, exact fixes and estimated savings.
+
+```text
+> Investigate my Snowflake costs for the last 30 days.
+> Why did our Snowflake bill jump last month?
+> Which dbt models cost the most, and which should be incremental?
+```
+
+**Read-only by design.** costsleuth only reads usage and metadata views through a dedicated least-privilege role. It never changes anything. Every fix is code for you to review and run.
+
+**Status:** v0.1 preview. Snowflake is supported. The queries are checked against current Snowflake documentation and syntax-checked offline, and validation on live accounts is in progress ([test kit](tests/snowflake/)). Please [open an issue](https://github.com/urlert/costsleuth/issues) when something doesn't work on your account.
+
+## What it finds
+
+The agent follows the money from the bill down to specific warehouses, workloads and settings, in phases:
+
+| Phase | Question |
+|---|---|
+| Spend overview | Where does the money go: compute, serverless features, storage, cloud services? What changed? |
+| Compute | Which warehouses cost most? Are they idle, oversized or misconfigured? |
+| Workloads | Which queries and tools cost most, including cheap queries that run 40,000 times? |
+| Pipelines | Are dbt models fully rebuilt when they could be incremental? Is pruning poor? |
+| Hidden costs | Auto-clustering, search optimization, materialized views, tasks, Snowpipe, cloud services |
+| Storage | Unused tables, write-only pipelines, Time Travel and Fail-safe churn |
+
+The Snowflake module checks [15 waste patterns](skills/costsleuth/platforms/snowflake/patterns.md), including:
+- warehouses kept awake by BI tools polling them;
+- auto-suspend simulated against your real query arrival times;
+- dbt `table` models rebuilt every hour;
+- auto-clustering on tables nobody filters by;
+- permanent staging tables paying for Fail-safe on every rebuild.
+
+Each finding comes with the query that proves it, the fix with a rollback, and a savings **range** with stated assumptions. See an [example report](examples/snowflake-sample-report.md).
+
+## Platforms
+
+| Platform | Status |
+|---|---|
+| Snowflake | ✅ v0.1 |
+| Databricks | Planned |
+| BigQuery | Planned |
+| Others | Best effort: the agent applies the same method using the platform's docs |
+
+## Quick start
+
+### 1. Give the agent read-only access
+
+Follow **[Snowflake setup](skills/costsleuth/platforms/snowflake/setup.md)** (about 10 minutes, as `ACCOUNTADMIN`). It creates:
+- a read-only role;
+- an X-Small warehouse capped by a resource monitor;
+- a key-pair service user;
+- a [Snowflake CLI](https://docs.snowflake.com/en/developer-guide/snowflake-cli/) connection or a Snowflake-managed MCP server.
+
+### 2. Install the skill
+
+**Claude Code** (as a plugin):
+```text
+/plugin marketplace add urlert/costsleuth
+/plugin install costsleuth@costsleuth
+```
+
+**Claude Desktop / claude.ai:** zip the skill folder (`cd skills && zip -r costsleuth.zip costsleuth`), then go to Customize → Skills → **+** → Create skill → Upload a skill. Code execution must be enabled. For data access, use the managed MCP server option in the setup guide.
+
+**Codex, Cursor, GitHub Copilot, Gemini CLI, Devin and other Agent Skills clients:** copy the skill folder to the shared location they all read:
+```bash
+git clone https://github.com/urlert/costsleuth.git
+mkdir -p .agents/skills && cp -R costsleuth/skills/costsleuth .agents/skills/
+```
+(Claude Code also reads `.claude/skills/` and `~/.claude/skills/`.) Outside Claude Code, support is untested so far.
+
+### 3. Ask
+
+> Investigate my Snowflake costs for the last 30 days. Our rate is $2.60 per credit.
+
+The agent asks for anything missing (rate, window, scope), checks the credentials really are read-only, then works through the phases. It saves the report as `costsleuth-report-snowflake-<date>.md`.
+
+Tip: in Claude Code, allow `Bash(snow sql:*)` so you aren't asked to approve each query. The read-only role is what keeps that safe.
+
+## Safety, privacy and cost
+
+- **Read-only in three layers:**
+  - a role that can't write anything;
+  - for MCP, a SQL tool in read-only mode;
+  - skill rules that allow only `SELECT`/`SHOW`/`DESCRIBE`.
+
+  Preflight stops if the session holds admin or write privileges, including Snowflake's default secondary roles.
+- **What the model sees:** aggregated usage numbers and the names of warehouses, tables, users and dbt models. Query text appears only as samples with string literals replaced by `?` and truncated to 300 characters. **No rows from your business tables.**
+- **What it costs:** a typical investigation runs 20–40 queries on an X-Small warehouse, usually under 1 credit. The setup caps it with a resource monitor.
+
+## Repository layout
+
+```text
+skills/costsleuth/
+├── SKILL.md                 # core method + platform routing
+├── safety.md                # read-only rules
+├── savings.md               # how savings are estimated
+├── report-template.md       # report structure
+└── platforms/snowflake/
+    ├── PLAYBOOK.md          # phases → queries, thresholds, fallbacks
+    ├── patterns.md          # waste-pattern catalog (SF1–SF15)
+    ├── setup.md             # read-only access setup
+    └── queries/             # 12 read-only SQL files
+tests/snowflake/             # plant known waste in a trial account; expected findings
+examples/                    # sample report
+```
+
+## Roadmap
+
+- **Databricks:** system billing tables, job vs. all-purpose clusters, auto-termination, Photon/serverless fit, full overwrites vs. MERGE
+- **BigQuery:** on-demand vs. reservations, unpartitioned scans, logical vs. physical storage billing
+- Later: point at the exact dbt model file and draft the fix; a before/after mode ("did my fixes work?"); a cross-platform view
+
+## Contributing
+
+Real-world waste patterns are the most valuable contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a pattern, a query or a platform.
+
+## License
+
+[Apache-2.0](LICENSE) © URLert LLC
