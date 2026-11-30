@@ -56,6 +56,10 @@ def validate(doc: dict) -> list[str]:
             errs.append(f"findings[{i}].savings.confidence must be High, Medium or Low")
         if isinstance(s.get("low"), (int, float)) and isinstance(s.get("high"), (int, float)) and s["low"] > s["high"]:
             errs.append(f"findings[{i}].savings.low is greater than high")
+        t = f.get("time_saved")
+        if t is not None and not (isinstance(t, dict) and isinstance(t.get("low"), (int, float))
+                                  and isinstance(t.get("high"), (int, float)) and t["low"] <= t["high"]):
+            errs.append(f"findings[{i}].time_saved must be {{low, high, unit}} with low <= high")
     return errs
 
 
@@ -156,6 +160,28 @@ def rate_line(meta: dict) -> str:
     return line
 
 
+def report_title(meta: dict) -> str:
+    return meta.get("title") or f"{meta['platform']} cost investigation: {meta['account']}"
+
+
+def time_range(t) -> str:
+    """{"low": 20, "high": 35, "unit": "min per run"} -> "20–35 min per run"."""
+    if not t:
+        return ""
+    lo, hi = t.get("low"), t.get("high")
+    fmt = lambda v: f"{v:,.0f}" if abs(v) >= 10 or float(v).is_integer() else f"{v:,.1f}"  # noqa: E731
+    return (fmt(lo) if lo == hi else f"{fmt(lo)}–{fmt(hi)}") + f" {t.get('unit', 'min per run')}"
+
+
+COMMENT = {"sql": "--", "scala": "//", "java": "//", "python": "#", "py": "#", "bash": "#", "sh": "#",
+           "yaml": "#", "properties": "#", "conf": "#", "hcl": "#", "toml": "#", "json": "//"}
+
+
+def fix_code(fx: dict) -> tuple[str, str]:
+    """The fix's code and language: `code` + `lang` (any language) or the older `sql` field."""
+    return (fx.get("code") or fx.get("sql") or ""), (fx.get("lang") or "sql")
+
+
 def top_actions(doc: dict) -> list[str]:
     if doc["summary"].get("top_actions"):
         return doc["summary"]["top_actions"][:3]
@@ -205,7 +231,7 @@ def render_markdown(doc: dict, comparison: dict | None = None, summary_only: boo
         L.append(f"> **{m['note']}**\n")
     if m.get("anonymized"):
         L.append("> Names in this report are anonymized.\n")
-    L.append(f"# {m['platform']} cost investigation: {m['account']}\n")
+    L.append(f"# {report_title(m)}\n")
     head = [f"**Period:** {m['period']['start']} – {m['period']['end']}"
             + (f" ({m['period']['days']} days)" if m["period"].get("days") else ""),
             f"**Generated:** {m['generated']}", f"**Rate:** {rate_line(m)}"]
@@ -220,6 +246,8 @@ def render_markdown(doc: dict, comparison: dict | None = None, summary_only: boo
     lo_share, hi_share = spend_share(s["savings_low"], s, m), spend_share(s["savings_high"], s, m)
     L.append(f"**Estimated savings:** {money_range(s['savings_low'], s['savings_high'], cur)}/month"
              + (f" ({pct(lo_share)}–{pct(hi_share)} of monthly spend)" if lo_share is not None else "") + "\n")
+    if s.get("time_saved"):
+        L.append(f"**Estimated time saved:** {time_range(s['time_saved'])}\n")
     L.append("**Top actions**\n")
     L += [f"{i}. {a}" for i, a in enumerate(top_actions(doc), 1)]
     L.append("")
@@ -257,10 +285,13 @@ def render_markdown(doc: dict, comparison: dict | None = None, summary_only: boo
 
     L.append("## 3. Findings\n")
     findings = ordered_findings(doc)
+    has_time = any(f.get("time_saved") for f in findings)
     if summary_only:
-        L.append(md_table(["#", "Finding", "Est. savings / month", "Confidence", "Risk / effort"],
-                          [[f["id"], f["title"], money_range(f["savings"]["low"], f["savings"]["high"], cur),
-                            f["savings"]["confidence"], f"{f['risk']} / {f['effort']}"] for f in findings]) + "\n")
+        L.append(md_table(["#", "Finding", "Est. savings / month"] + (["Time saved"] if has_time else [])
+                          + ["Confidence", "Risk / effort"],
+                          [[f["id"], f["title"], money_range(f["savings"]["low"], f["savings"]["high"], cur)]
+                           + ([time_range(f.get("time_saved")) or "—"] if has_time else [])
+                           + [f["savings"]["confidence"], f"{f['risk']} / {f['effort']}"] for f in findings]) + "\n")
     for f in ([] if summary_only else findings):
         sv, fx = f["savings"], f["fix"]
         L.append(f"### {f['id']}. {f['title']}\n")
@@ -275,13 +306,17 @@ def render_markdown(doc: dict, comparison: dict | None = None, summary_only: boo
             L.append("\n" + "\n".join("  " + line for line in md_table(t["columns"], t["rows"]).splitlines()) + "\n")
         L.append(f"- **Why it costs money:** {f['why']}")
         L.append(f"- **Recommended fix:** {fx.get('summary', '')}")
-        if fx.get("sql"):
-            code = (f"-- Run as a role with {fx['privilege']}. Review first.\n" if fx.get("privilege") else "") + fx["sql"].strip()
+        body, lang = fix_code(fx)
+        if body:
+            cm = COMMENT.get(lang, "#")
+            code = (f"{cm} Run as a role with {fx['privilege']}. Review first.\n" if fx.get("privilege") else "") + body.strip()
             if fx.get("rollback"):
-                code += "\n-- Rollback:\n" + "\n".join("-- " + line for line in fx["rollback"].strip().splitlines())
-            L.append("  ```sql\n  " + code.replace("\n", "\n  ") + "\n  ```")
+                code += f"\n{cm} Rollback:\n" + "\n".join(f"{cm} " + line for line in fx["rollback"].strip().splitlines())
+            L.append(f"  ```{lang}\n  " + code.replace("\n", "\n  ") + "\n  ```")
         elif fx.get("rollback"):
             L.append(f"  Rollback: {fx['rollback']}")
+        if f.get("time_saved"):
+            L.append(f"- **Estimated time saved:** {time_range(f['time_saved'])}")
         L.append(f"- **Estimated savings:** {money_range(sv['low'], sv['high'], cur)}/month · {sv['confidence']} confidence. "
                  f"{sv['formula']}" + (f" Assumptions: {sv['assumptions']}" if sv.get("assumptions") else ""))
         L.append(f"- **Risk / effort:** {f['risk']} / {f['effort']}" + (f". {f['risk_note']}" if f.get("risk_note") else ""))
@@ -485,7 +520,7 @@ def render_html(doc: dict, comparison: dict | None = None, summary_only: bool = 
     cur = m["currency"]
     findings = ordered_findings(doc)
     H = []
-    H.append(f"<h1>{esc(m['platform'])} cost investigation: {esc(m['account'])}</h1>")
+    H.append(f"<h1>{esc(report_title(m))}</h1>")
     H.append(f'<div class="meta">Period {esc(m["period"]["start"])} – {esc(m["period"]["end"])}'
              + (f' ({esc(m["period"]["days"])} days)' if m["period"].get("days") else "")
              + f' · Generated {esc(m["generated"])} · Rate {esc(rate_line(m))}'
@@ -506,14 +541,18 @@ def render_html(doc: dict, comparison: dict | None = None, summary_only: bool = 
     kpis = [("Spend in period", money(s["total_spend"], cur)
              + (f' <span class="meta">({change(s["total_spend"], s.get("previous_spend"))} vs. previous)</span>'
                 if s.get("previous_spend") else "")),
-            ("Estimated savings / month", f"{money_range(s['savings_low'], s['savings_high'], cur)}"),
-            ("Findings", f"{len(findings)}")]
+            ("Estimated savings / month", f"{money_range(s['savings_low'], s['savings_high'], cur)}")]
+    if s.get("time_saved"):
+        kpis.append(("Estimated time saved", esc(time_range(s["time_saved"]))))
+    kpis.append(("Findings", f"{len(findings)}"))
     H.append('<div class="kpis">' + "".join(f'<div class="kpi"><div class="l">{esc(l)}</div><div class="v">{v}</div></div>'
                                              for l, v in kpis) + "</div>")
 
     H.append("<h2>1. Executive summary</h2>" + block(s["text"]))
     H.append(f"<p><strong>Estimated savings:</strong> {esc(money_range(s['savings_low'], s['savings_high'], cur))}/month"
              f"{esc(share_txt)}</p>")
+    if s.get("time_saved"):
+        H.append(f"<p><strong>Estimated time saved:</strong> {esc(time_range(s['time_saved']))}</p>")
     H.append("<p><strong>Top actions</strong></p><ol>" + "".join(f"<li>{inline(a)}</li>" for a in top_actions(doc)) + "</ol>")
 
     if comparison:
@@ -559,15 +598,21 @@ def render_html(doc: dict, comparison: dict | None = None, summary_only: bool = 
 
     H.append("<h2>3. Findings</h2>")
     H.append(svg_savings(findings, cur))
-    H.append(html_table(["#", "Finding", "Est. savings / month", "Confidence", "Risk / effort"],
+    has_time = any(f.get("time_saved") for f in findings)
+    H.append(html_table(["#", "Finding", "Est. savings / month"] + (["Time saved"] if has_time else [])
+                        + ["Confidence", "Risk / effort"],
                         [[esc(f["id"]), inline(f["title"]),
-                          (esc(money_range(f["savings"]["low"], f["savings"]["high"], cur)), f["savings"]["low"]),
-                          esc(f["savings"]["confidence"]), esc(f"{f['risk']} / {f['effort']}")] for f in findings]))
+                          (esc(money_range(f["savings"]["low"], f["savings"]["high"], cur)), f["savings"]["low"])]
+                         + ([(esc(time_range(f.get("time_saved")) or "—"), (f.get("time_saved") or {}).get("low", 0))]
+                            if has_time else [])
+                         + [esc(f["savings"]["confidence"]), esc(f"{f['risk']} / {f['effort']}")] for f in findings]))
     for n, f in enumerate([] if summary_only else findings):
         sv, fx = f["savings"], f["fix"]
         tags = "".join(f'<span class="tag">{esc(t)}</span>' for t in [f.get("pattern")] + (f.get("resources") or []) if t)
         H.append(f'<div class="finding detail" id="{esc(f["id"])}"><div class="head"><h3>{esc(f["id"])}. {inline(f["title"])}{tags}</h3>'
-                 f'<div class="save">{esc(money_range(sv["low"], sv["high"], cur))}/month{badge(sv["confidence"])}</div></div><dl>')
+                 f'<div class="save">{esc(money_range(sv["low"], sv["high"], cur))}/month'
+                 + (f' · {esc(time_range(f["time_saved"]))}' if f.get("time_saved") else "")
+                 + f'{badge(sv["confidence"])}</div></div><dl>')
         H.append(f"<dt>What</dt><dd>{block(f['what'])}</dd>")
         ev = block(f["evidence"]) + (html_table(f["evidence_table"]["columns"],
                                                 [[esc(v) for v in r] for r in f["evidence_table"]["rows"]], sortable=False)
@@ -577,13 +622,16 @@ def render_html(doc: dict, comparison: dict | None = None, summary_only: bool = 
             H.append(f"<dt>Data window</dt><dd>{inline(f['window'])}</dd>")
         H.append(f"<dt>Why it costs money</dt><dd>{block(f['why'])}</dd>")
         fix = block(fx.get("summary", ""))
-        if fx.get("sql"):
-            fix += (f'<div class="codebox"><div class="lbl">Fix{(" · run as a role with " + esc(fx["privilege"])) if fx.get("privilege") else ""}'
-                    f' · review first</div><button class="copy" data-target="fix-{n}">Copy</button><pre id="fix-{n}">{esc(fx["sql"].strip())}</pre></div>')
+        body, lang = fix_code(fx)
+        if body:
+            fix += (f'<div class="codebox"><div class="lbl">Fix{(" (" + esc(fx["lang"]) + ")") if fx.get("lang") else ""}{(" · run as a role with " + esc(fx["privilege"])) if fx.get("privilege") else ""}'
+                    f' · review first</div><button class="copy" data-target="fix-{n}">Copy</button><pre id="fix-{n}">{esc(body.strip())}</pre></div>')
         if fx.get("rollback"):
             fix += (f'<div class="codebox"><div class="lbl">Rollback</div><button class="copy" data-target="rb-{n}">Copy</button>'
                     f'<pre id="rb-{n}">{esc(fx["rollback"].strip())}</pre></div>')
         H.append(f"<dt>Recommended fix</dt><dd>{fix}</dd>")
+        if f.get("time_saved"):
+            H.append(f"<dt>Estimated time saved</dt><dd>{esc(time_range(f['time_saved']))}</dd>")
         H.append(f"<dt>Estimated savings</dt><dd><p>{esc(money_range(sv['low'], sv['high'], cur))}/month · {esc(sv['confidence'])} confidence</p>"
                  f"<details><summary>Formula and assumptions</summary>{block(sv['formula'])}"
                  f"{block('Assumptions: ' + sv['assumptions']) if sv.get('assumptions') else ''}</details></dd>")
@@ -612,7 +660,7 @@ def render_html(doc: dict, comparison: dict | None = None, summary_only: bool = 
                                                      for r in doc["run_log"]]))
         H.append("</div>")
 
-    title = f"{m['platform']} cost investigation: {m['account']}"
+    title = report_title(m)
     csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta http-equiv="Content-Security-Policy" content="{csp}">'

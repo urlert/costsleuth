@@ -35,7 +35,7 @@ The renderer uses only the Python standard library. Without Python, write the Ma
 |---|---|---|
 | `platform` | yes | `"Snowflake"` |
 | `account` | yes | `"acme-analytics"` |
-| `period` | yes | `{ "start": "2026-10-31", "end": "2026-11-29", "days": 30 }` |
+| `period` | yes | `{ "start": "2026-10-31", "end": "2026-11-29", "days": 30 }`. For one Spark run: `start` = `end` = the run date, and no `days` |
 | `generated` | yes | `"2026-11-30"` |
 | `currency` | yes | `"USD"` |
 | `unit` | yes | `"credit"` |
@@ -46,6 +46,7 @@ The renderer uses only the Python standard library. Without Python, write the Ma
 | `data_latency` | no | `"usage data lags by up to 8 hours; today is excluded"` |
 | `investigation_cost` | no | `{ "units": 0.35, "minutes": 19 }` |
 | `note` | no | Banner text shown at the top, e.g. `"Draft: rates not yet confirmed"` |
+| `title` | no | Report title. Default: `"<platform> cost investigation: <account>"`. Spark: `"Spark job investigation: <app>"` |
 
 ## `summary`
 
@@ -56,6 +57,7 @@ The renderer uses only the Python standard library. Without Python, write the Ma
 | `savings_low`, `savings_high` | yes | **Overlap-adjusted** monthly totals |
 | `overlap_note` | no | How overlapping findings were handled |
 | `top_actions` | no | Up to 3 strings. Default: the top 3 findings |
+| `time_saved` | no | `{ "low": 18, "high": 30, "unit": "min per run" }`, overlap-adjusted (Spark) |
 
 ## `spend`
 
@@ -81,7 +83,8 @@ The renderer uses only the Python standard library. Without Python, write the Ma
 | `evidence_table` | no | `{ "columns": [...], "rows": [[...], ...] }` |
 | `queries` | yes | `["04 [B]", "02 [A]"]` |
 | `window` | no | Data window behind the numbers when it isn't the report period, e.g. `"query history: last 3 days, scaled ×10; metering: 30 days"` (large-account mode) |
-| `fix` | yes | `{ "summary": str, "sql"?: str, "rollback"?: str, "privilege"?: str }` |
+| `fix` | yes | `{ "summary": str, "sql"?: str, "code"?: str, "lang"?: str, "rollback"?: str, "privilege"?: str }`. Use `sql` for SQL, or `code` + `lang` (`python`, `scala`, `properties`, `json`, `hcl`, …) for anything else. |
+| `time_saved` | no | `{ "low": n, "high": n, "unit": "min per run" }`: runtime saved, shown next to the money (Spark) |
 | `savings` | yes | `{ "low": n, "high": n, "confidence": "High" \| "Medium" \| "Low", "formula": str, "assumptions"?: str }` |
 | `risk`, `effort` | yes | `"Low"`, `"Medium"` or `"High"` |
 | `risk_note` | no | Side effects, who to involve |

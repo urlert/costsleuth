@@ -131,6 +131,44 @@ class Compare(unittest.TestCase):
         self.assertIn("Since the last run", rr.render_markdown(now, cmp))
 
 
+class SparkShape(unittest.TestCase):
+    """Spark reports: a custom title, time saved per run, and fixes in languages other than SQL."""
+
+    def doc(self):
+        doc = copy.deepcopy(EXAMPLE)
+        doc["meta"].update(platform="Spark", title="Spark job investigation: nightly_orders", unit="core-hour",
+                           unit_price=0.06, period={"start": "2026-11-29", "end": "2026-11-29"})
+        doc["summary"]["time_saved"] = {"low": 18, "high": 30, "unit": "min per run"}
+        f = doc["findings"][0]
+        f["time_saved"] = {"low": 12, "high": 20, "unit": "min per run"}
+        f["fix"] = {"summary": "Broadcast the small side", "code": 'big.join(F.broadcast(small), "k")',
+                    "lang": "python", "rollback": "remove the broadcast hint"}
+        return doc
+
+    def test_markdown(self):
+        md = rr.render_markdown(self.doc())
+        self.assertIn("# Spark job investigation: nightly_orders", md)
+        self.assertIn("**Estimated time saved:** 18–30 min per run", md)
+        self.assertIn("- **Estimated time saved:** 12–20 min per run", md)
+        self.assertIn("```python", md)
+        self.assertIn("# Rollback:\n  # remove the broadcast hint", md)
+        self.assertNotIn("of monthly spend", md)          # no period days: no share
+
+    def test_html_and_summary(self):
+        doc = self.doc()
+        out = rr.render_html(doc)
+        self.assertIn("<title>Spark job investigation: nightly_orders</title>", out)
+        self.assertIn("Fix (python)", out)
+        self.assertIn("Estimated time saved", out)
+        self.assertIn("Time saved", rr.render_markdown(doc, summary_only=True))
+        self.assertEqual(rr.validate(doc), [])
+
+    def test_bad_time_saved_is_rejected(self):
+        doc = self.doc()
+        doc["findings"][0]["time_saved"] = {"low": 30, "high": 10}
+        self.assertTrue(any("time_saved" in e for e in rr.validate(doc)))
+
+
 class Formatting(unittest.TestCase):
     def test_money_and_change(self):
         self.assertEqual(rr.money(1700, "USD"), "$1,700")

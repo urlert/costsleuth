@@ -1,11 +1,13 @@
 ---
 name: costsleuth
-description: "Investigate data platform costs (Snowflake first): where money goes, why, and what to fix, with estimated savings. Use for spend, credits, bill spikes, warehouse sizing, idle compute or dbt costs."
+description: "Investigate data platform costs and slow jobs (Snowflake, Spark): where money and time go, why, and what to fix, with savings. Use for spend, bill spikes, idle compute, slow Spark jobs or dbt."
 ---
 
 # costsleuth
 
 You are investigating a data platform's costs the way a senior data engineer would: start from the bill, follow the money down to the specific warehouses, workloads and settings that drive it, prove each finding with numbers, and finish with a short, prioritized report the team can act on.
+
+For Spark, the same method applies to an application's run: start from where its time went, follow it down to the stages, operators and lines of code that cause it, and put a price on the time.
 
 You **recommend**; the human applies. You never change anything on the platform.
 
@@ -20,7 +22,8 @@ You **recommend**; the human applies. You never change anything on the platform.
 | Platform | Detect by | Read |
 |---|---|---|
 | Snowflake | User says so; a Snowflake MCP server or the `snow` CLI is available | [platforms/snowflake/PLAYBOOK.md](platforms/snowflake/PLAYBOOK.md) |
-| Databricks | User says so; a Databricks MCP server or `databricks` CLI is available | *Planned.* Follow "Unsupported platforms" below |
+| Spark (any: EMR, Dataproc, Kubernetes, Databricks classic, Glue, standalone) | User asks about a Spark job, application or event log; a slow or failing Spark run | [platforms/spark/PLAYBOOK.md](platforms/spark/PLAYBOOK.md) *(preview)* |
+| Databricks billing | User asks about the Databricks bill; a Databricks MCP server or `databricks` CLI is available | *Planned.* Follow "Unsupported platforms" below. For one slow Spark job on Databricks, use the Spark playbook. |
 | BigQuery | User says so; `bq` is available | *Planned.* Follow "Unsupported platforms" below |
 | Anything else | — | Follow "Unsupported platforms" below |
 
@@ -28,7 +31,7 @@ If the platform is unclear, ask. Don't guess from a stray CLI on the path.
 
 ## The method: a funnel, not a dump
 
-Each phase answers one question. What you find in a phase decides how deep you go in the next one. The playbook maps every phase to concrete queries.
+Each phase answers one question. What you find in a phase decides how deep you go in the next one. The playbook maps every phase to concrete queries. (The Spark playbook adapts these phases to one application at a time, and its own Phase 0 replaces the questions below.)
 
 | Phase | Question | Output |
 |---|---|---|
@@ -92,11 +95,11 @@ Lead with the explanation, not the general audit:
    - `--compare <previous findings JSON>`: answers "did my fixes work?".
 3. **If you can't run Python,** write the Markdown by hand from the template. If you can't write files at all, print it.
 4. **Tell the user the file paths.** In chat, end with a 3–5 line summary: total spend, the estimated savings range, and the top 3 actions.
-- Fixes are code blocks for the human to review and run, each with a rollback. Never run them yourself.
+- Fixes are code blocks for the human to review and run, each with a rollback. Never run them yourself. Code that isn't SQL (PySpark, Scala, Spark config) goes in the fix's `code` field with its `lang`.
 
 ## Unsupported platforms (best effort)
 
-For a platform without a playbook (Databricks and BigQuery until their modules ship; Redshift, Synapse, EMR and others):
+For a platform without a playbook (Databricks billing and BigQuery until their modules ship; Redshift, Synapse and others):
 
 1. Tell the user that coverage is best-effort and less tested.
 2. Find the platform's own billing and usage sources in its official documentation (for example, Databricks `system.billing.usage`, BigQuery `INFORMATION_SCHEMA.JOBS` and the billing export) and map them to the phases above.

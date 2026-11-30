@@ -71,7 +71,7 @@ Conventions:
 
 ## Adding a platform
 
-1. Create `skills/costsleuth/platforms/<name>/` with the four parts: `PLAYBOOK.md`, `patterns.md`, `setup.md`, `queries/`.
+1. Create `skills/costsleuth/platforms/<name>/` with the four parts: `PLAYBOOK.md`, `patterns.md`, `setup.md`, and `queries/` (or, for log-based platforms like Spark, a reader in `scripts/`).
 2. Map every phase of the core method (SKILL.md) to concrete sources in `PLAYBOOK.md`, including the preflight read-only check, the cheapest compute to use, and the default unit price to assume.
 3. Add one row to the routing table in `SKILL.md`.
 4. Add a `tests/<name>/` seed script and expected findings, and an anonymized example report.
@@ -82,6 +82,7 @@ Conventions:
    ```bash
    python3 -m unittest discover -s tests/snowflake        # runner, allowlist, every query part
    python3 -m unittest discover -s tests/report           # report renderer (HTML stays self-contained, anonymize)
+   python3 -m unittest discover -s tests/spark            # Spark event-log reader: formats, checks, redaction
    pip install -r requirements-dev.txt                    # sqlglot, for the lint
    python3 tests/snowflake/lint_queries.py                 # parse, verified columns, time bounds
    claude plugin validate . --strict                       # packaging
@@ -92,6 +93,7 @@ Conventions:
    # then: "Investigate my Snowflake costs for the last 30 days"
    ```
 3. For query or pattern changes, run against a real account (read-only), or a trial account seeded with [`tests/snowflake/`](tests/snowflake/). Check that the expected findings appear, and nothing that shouldn't.
+4. For Spark pattern changes, add the inefficiency to [`tests/spark/seed_jobs.py`](tests/spark/seed_jobs.py), regenerate the fixtures with real Spark (see [`tests/spark/README.md`](tests/spark/README.md)), and add assertions. Keep the planted literals: the redaction test depends on them.
 
 ## Pull request checklist
 

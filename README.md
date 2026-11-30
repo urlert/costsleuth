@@ -1,18 +1,23 @@
 # costsleuth
 
-**Open-source AI skills for investigating data platform costs.** Find where the money goes, why, and how much you could save.
+**Open-source AI skills for investigating data platform costs and slow jobs.** Find where the money (and the time) goes, why, and how much you could save.
 
-costsleuth is an [Agent Skill](https://agentskills.io): a packaged method that teaches an AI agent (Claude Code, Claude Desktop, Codex, Cursor, Copilot, Devin, …) to investigate your data platform's bill the way a senior data engineer would. It produces a short, prioritized report with evidence, exact fixes and estimated savings.
+costsleuth is an [Agent Skill](https://agentskills.io): a packaged method that teaches an AI agent (Claude Code, Claude Desktop, Codex, Cursor, Copilot, Devin, …) to investigate your data platform's bill, or a slow Spark job, the way a senior data engineer would. It produces a short, prioritized report with evidence, exact fixes and estimated savings.
 
 ```text
 > Investigate my Snowflake costs for the last 30 days.
 > Why did our Snowflake bill jump last month?
 > Which dbt models cost the most, and which should be incremental?
+> Why did last night's Spark job take 3 hours? Here's the event log.
 ```
 
-**Read-only by design.** costsleuth only reads usage and metadata views through a dedicated least-privilege role. It never changes anything. Every fix is code for you to review and run.
+**Read-only by design.** costsleuth only reads usage and metadata views through a dedicated least-privilege role, or, for Spark, event-log files you copy locally. It never changes anything. Every fix is code for you to review and run.
 
-**Status:** v0.4 preview. Snowflake is supported. The queries are checked against current Snowflake documentation, linted and tested offline, and have had a first run on a large production account ([feedback](https://github.com/urlert/costsleuth/issues/1)). More live validation is in progress ([test kit](tests/snowflake/)). Please [open an issue](https://github.com/urlert/costsleuth/issues) when something doesn't work on your account.
+**Status:** v0.5 preview.
+- **Snowflake** is supported. The queries are checked against current Snowflake documentation, linted and tested offline, and have had a first run on a large production account ([feedback](https://github.com/urlert/costsleuth/issues/1)). More live validation is in progress ([test kit](tests/snowflake/)).
+- **Spark** is new and basic. Its event-log reader is tested on real Spark 3.5 and 4.3 logs from deliberately inefficient local jobs ([test kit](tests/spark/)), but not yet on a production cluster.
+
+Please [open an issue](https://github.com/urlert/costsleuth/issues) when something doesn't work on your account or job.
 
 ## What it finds
 
@@ -35,7 +40,9 @@ The Snowflake module checks [20 waste patterns](skills/costsleuth/platforms/snow
 - permanent staging tables paying for Fail-safe on every rebuild;
 - jobs that time out every day after running for an hour.
 
-Each finding comes with the query that proves it, the fix with a rollback, and a savings **range** with stated assumptions.
+For **Spark**, the agent reads an application's event log and finds where its time went. It checks [10 patterns](skills/costsleuth/platforms/spark/patterns.md): skew, spill, too many or too few tasks, small files, full scans, join strategy, Python UDFs, time with executors waiting on the driver, idle executors, and failures. Then it maps the slow stage to the line of code behind it. It works with Spark on EMR, Dataproc, Kubernetes, Glue, standalone and Databricks classic compute.
+
+Each finding comes with the query or log evidence that proves it, the fix with a rollback, and a savings **range** with stated assumptions (for Spark, also the time saved per run).
 
 You get the report as **Markdown** and as **one self-contained HTML file**. The HTML has charts, sortable tables, collapsible evidence, copy buttons on fixes, and a one-page summary view. It makes no network requests, so opening it can't leak data. Both are rendered from a findings JSON that you can keep. The renderer can also:
 - **anonymize** names for wider sharing;
@@ -48,7 +55,8 @@ See the [example report](examples/snowflake-sample-report.md). Download [the HTM
 | Platform | Status |
 |---|---|
 | Snowflake | ✅ v0.4 |
-| Databricks | Planned |
+| Spark (one application at a time, from its event log) | 🧪 v0.5 preview |
+| Databricks billing | Planned (Spark jobs on Databricks classic compute: use the Spark module) |
 | BigQuery | Planned |
 | Others | Best effort: the agent applies the same method using the platform's docs |
 
@@ -56,7 +64,9 @@ See the [example report](examples/snowflake-sample-report.md). Download [the HTM
 
 ### 1. Give the agent read-only access
 
-Follow **[Snowflake setup](skills/costsleuth/platforms/snowflake/setup.md)** (about 10 minutes, as `ACCOUNTADMIN`). It creates:
+**Spark:** copy the application's event log to your machine ([Spark setup](skills/costsleuth/platforms/spark/setup.md) shows where it is on each platform). Nothing else is needed.
+
+**Snowflake:** follow **[Snowflake setup](skills/costsleuth/platforms/snowflake/setup.md)** (about 10 minutes, as `ACCOUNTADMIN`). It creates:
 - a read-only role;
 - an X-Small warehouse capped by a resource monitor;
 - a key-pair service user;
@@ -85,9 +95,13 @@ mkdir -p .agents/skills && cp -R costsleuth/skills/costsleuth .agents/skills/
 
 > Investigate my Snowflake costs for the last 30 days. Our rate is $2.60 per credit.
 
+> Why is our nightly Spark job slow? The event log is in ./logs/application_1764_0042, and the code is in this repo.
+
 The agent asks for anything missing (rate, window, scope), checks the credentials really are read-only, then works through the phases. It saves the report as `costsleuth-report-snowflake-<date>.md`.
 
-The skill includes a small **query runner** (`scripts/sfrun.py`, which needs `pip install snowflake-connector-python`). It runs a phase's queries in one session, so SSO users log in once per batch, not once per query. It also enforces the read-only allowlist in code. Without it, the agent falls back to the Snowflake CLI or an MCP server.
+For Spark, the skill includes an **event-log reader** (`platforms/spark/scripts/sparklog.py`, standard library only). It prints compact, redacted summaries, never raw plans or configs.
+
+For Snowflake, it includes a small **query runner** (`scripts/sfrun.py`, which needs `pip install snowflake-connector-python`). It runs a phase's queries in one session, so SSO users log in once per batch, not once per query. It also enforces the read-only allowlist in code. Without it, the agent falls back to the Snowflake CLI or an MCP server.
 
 Tip: in Claude Code, allow `Bash(python3 *sfrun.py:*)` (or `Bash(snow sql:*)`) so you aren't asked to approve each batch. The read-only role is what keeps that safe.
 
@@ -101,6 +115,7 @@ Tip: in Claude Code, allow `Bash(python3 *sfrun.py:*)` (or `Bash(snow sql:*)`) s
   Preflight stops if the session holds admin or write privileges, including Snowflake's default secondary roles.
 - **What the model sees:** aggregated usage numbers and the names of warehouses, tables, users and dbt models. Query text appears only as samples with string literals replaced by `?` and truncated to 300 characters. **No rows from your business tables.**
 - **What it costs:** a typical investigation runs 20–40 queries on an X-Small warehouse, usually under 1 credit. The setup caps it with a resource monitor.
+- **Spark:** the agent never touches the cluster. It reads event-log files you copied, through a reader that prints operator names, metrics, filter *column names* and allowlisted configs only. It never prints plan text, literal values, exception details or other configs. Reading a log costs nothing on the platform.
 
 ## Repository layout
 
@@ -117,13 +132,20 @@ skills/costsleuth/
     ├── setup.md             # read-only access setup
     ├── queries/             # 14 read-only SQL files
     └── scripts/sfrun.py     # query runner: one session per batch, read-only allowlist in code
+└── platforms/spark/
+    ├── PLAYBOOK.md          # one application: where the time went, drill-down, mapping to code
+    ├── patterns.md          # inefficiency patterns (SP1–SP10)
+    ├── setup.md             # where event logs are on each platform; read-only access
+    └── scripts/sparklog.py  # event-log reader: local files only, redacted output, pattern checks
 tests/snowflake/             # offline tests and lint; real-account checklist; trial-account waste kit
+tests/spark/                 # reader tests on real Spark 3.5/4.3 logs; the inefficient jobs that made them
 tests/report/                # renderer tests
 examples/                    # sample findings JSON and the Markdown/HTML reports rendered from it
 ```
 
 ## Roadmap
 
+- **Spark:** read straight from a History Server's REST API; compare runs of the same job over time; more patterns (caching, recomputation, Delta/Iceberg layout, streaming)
 - **Databricks:** system billing tables, job vs. all-purpose clusters, auto-termination, Photon/serverless fit, full overwrites vs. MERGE
 - **BigQuery:** on-demand vs. reservations, unpartitioned scans, logical vs. physical storage billing
 - Later: point at the exact dbt model file and draft the fix; a cross-platform view

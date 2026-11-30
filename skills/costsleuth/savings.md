@@ -75,6 +75,15 @@ low  = feature_cost − estimated_extra_query_cost_without_it
 ```
 If you can't estimate the extra query cost, set `low` to half the feature cost, mark the confidence Low, and recommend a trial (switch off, measure for 1–2 weeks).
 
+### Spark: time is money on a running cluster
+Spark event logs show executor time, not the bill. Price it per executor core-hour (the Spark playbook shows how to derive the rate):
+```
+cost_per_run      = allocated_core_h × price_per_core_h  (+ driver and platform fees, if known)
+time_saved_per_run = low/high from the pattern (e.g. a share of the stage's time at stake)
+monthly_savings   = time_saved_per_run (h) × cores held during that time × price_per_core_h × runs_per_month
+```
+On a fixed-size cluster, "cores held" is all allocated cores, even if only one task was running. With dynamic allocation, use the cores actually held (lower). Report the **time saved per run** next to the money: for a slow job, the runtime is often what the team cares about most. Idle-executor savings (no speedup) are `idle_core_h × fraction recoverable × price × runs`, with the fraction from the pattern.
+
 ## How to write it in the report
 
 > **Estimated savings:** $1,100–$1,600/month · Medium confidence
