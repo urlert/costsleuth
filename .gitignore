@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.DS_Store
+# reports the skill writes when you test it from the repo folder
+costsleuth-report-*.md
