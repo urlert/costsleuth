@@ -26,6 +26,7 @@ Snowflake CLI uses. Only --list and --print work without the connector.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import decimal
 import json
@@ -48,17 +49,26 @@ DEFAULTS = {
     "MIN_TABLE_GB": "10",
     "QH_FILTER": "TRUE",
     "EXCLUDE_USERS": "''",
+    "ADAPTIVE_DAYS": "1",
 }
 # QH_DAYS defaults to LOOKBACK_DAYS (resolved at fill time).
-INT_PARAMS = {"LOOKBACK_DAYS", "QH_DAYS", "UNUSED_DAYS", "MIN_TABLE_GB", "CURRENT_AUTO_SUSPEND_S"}
-QUOTED_PARAMS = {"WAREHOUSE_NAME", "MODEL_IDENTIFIER", "ROLE_NAME", "MIN_START", "MAX_START"}
-FRAGMENT_PARAMS = {"TABLE_NAMES", "QH_FILTER", "EXCLUDE_USERS", "QUERY_IDS"}
+INT_PARAMS = {"LOOKBACK_DAYS", "QH_DAYS", "UNUSED_DAYS", "MIN_TABLE_GB", "CURRENT_AUTO_SUSPEND_S", "ADAPTIVE_DAYS"}
+QUOTED_PARAMS = {"WAREHOUSE_NAME", "MODEL_IDENTIFIER", "ROLE_NAME", "MIN_START", "MAX_START", "TAG_KEY"}
+FRAGMENT_PARAMS = {"TABLE_NAMES", "QH_FILTER", "EXCLUDE_USERS", "QUERY_IDS", "ADAPTIVE_WAREHOUSES"}
+
+# Parts that get their own statement timeout (seconds), whatever --timeout says. SHOW GRANTS can
+# hang on roles with thousands of grants, so the grants check is always short.
+PART_TIMEOUTS = {"00B": 60}
+VIEW_RE = re.compile(r"\bSNOWFLAKE\.(?:ACCOUNT_USAGE|ORGANIZATION_USAGE)\.([A-Z_]+)", re.I)
 
 ALLOWED_FIRST = {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"}
 ALLOWED_IN_CHAIN = {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC"}
+# Statement keywords that must not appear anywhere in a read-only statement. A word followed by "("
+# is a function call (GET(variant, key), the INSERT() string function), not a statement; statements
+# themselves are caught by the first-keyword check, and SYSTEM$ functions are refused separately.
 FORBIDDEN_WORDS = re.compile(
     r"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|UNDROP|TRUNCATE|GRANT|REVOKE|CALL|EXECUTE|"
-    r"COPY|PUT|GET|REMOVE|USE|SET|UNSET|BEGIN|COMMIT|ROLLBACK)\b",
+    r"COPY|PUT|GET|REMOVE|USE|SET|UNSET|BEGIN|COMMIT|ROLLBACK)\b(?!\s*\()",
     re.I,
 )
 
@@ -281,18 +291,83 @@ def shape_result(columns: list[str], rows: list, max_rows: int, keep_empty: bool
     return out
 
 
-def print_table(rec: dict) -> None:
+def reads_of(stmt: str) -> list[str]:
+    """Usage views a statement reads (or the SHOW command), for labeling results and errors."""
+    code = code_only(stmt)
+    views = sorted({m.group(1).upper() for m in VIEW_RE.finditer(code)})
+    if not views and code.split():
+        words = code.split()
+        if words[0].upper() == "SHOW":
+            views = [" ".join(w.upper() for w in words[:2])]
+    return views
+
+
+def one_line_error(e: Exception) -> str:
+    """The whole error message on one line: Snowflake puts the useful part after the first line."""
+    return " ".join(str(e).split())[:500]
+
+
+def print_table(rec: dict, out=None) -> None:
+    out = out or sys.stdout
     head = f"== {rec['part']}" + (f" #{rec['stmt']}" if rec.get("stmt", 1) > 1 else "")
+    if rec.get("reads"):
+        head += f"  [{', '.join(rec['reads'])}]"
     if not rec["ok"]:
-        print(f"{head}  ERROR {rec.get('errno', '')}: {rec['error']}\n")
+        print(f"{head}  ERROR {rec.get('errno', '')}: {rec['error']}\n", file=out)
         return
-    print(f"{head}  ({rec['rows']} rows{', truncated' if rec['truncated'] else ''}, {rec['elapsed_s']} s)")
+    print(f"{head}  ({rec['rows']} rows{', truncated' if rec['truncated'] else ''}, {rec['elapsed_s']} s)", file=out)
     cols, data = rec["columns"], rec["data"]
     widths = [min(40, max([len(str(c))] + [len(str(r[k])) for r in data])) for k, c in enumerate(cols)]
-    print("  ".join(str(c)[:w].ljust(w) for c, w in zip(cols, widths)))
+    print("  ".join(str(c)[:w].ljust(w) for c, w in zip(cols, widths)), file=out)
     for r in data:
-        print("  ".join(str(x)[:w].ljust(w) for x, w in zip(r, widths)))
-    print()
+        print("  ".join(str(x)[:w].ljust(w) for x, w in zip(r, widths)), file=out)
+    print(file=out)
+
+
+@contextlib.contextmanager
+def stdout_reserved_for_records():
+    """Yield a stream for our JSON records while everything else that writes to stdout goes to stderr.
+
+    The connector's native core prints SSO messages ("Initiating login request...") straight to file
+    descriptor 1, which Python-level redirection can't catch. So fd 1 is pointed at stderr for the
+    session, and records go to a saved copy of the original stdout.
+    """
+    import io
+    import os
+    py_out = sys.stdout
+    try:
+        fd = py_out.fileno()
+        err_fd = sys.stderr.fileno()
+    except (AttributeError, ValueError, io.UnsupportedOperation):
+        fd = None  # stdout isn't a real file (e.g. captured in tests): Python-level redirect only
+    if fd is None:
+        with contextlib.redirect_stdout(sys.stderr):
+            yield py_out
+        return
+    py_out.flush()
+    saved = os.dup(fd)
+    out = os.fdopen(os.dup(saved), "w", encoding="utf-8", buffering=1)
+    os.dup2(err_fd, fd)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            yield out
+    finally:
+        out.flush()
+        sys.stderr.flush()
+        os.dup2(saved, fd)
+        os.close(saved)
+        out.close()
+
+
+def snow_cli_python() -> str | None:
+    """Path to the Python bundled with the Snowflake CLI (Homebrew/pipx installs), if it has the connector."""
+    import os
+    import shutil
+    snow = shutil.which("snow")
+    if not snow:
+        return None
+    candidate = os.path.join(os.path.dirname(os.path.realpath(snow)), "python")
+    return candidate if os.path.exists(candidate) else None
 
 
 # --------------------------------------------------------------------------------------------
@@ -347,52 +422,73 @@ def run(args) -> int:
         import snowflake.connector
         from snowflake.connector import errors as sf_errors
     except ImportError:
-        print("snowflake-connector-python is not installed. Run `pip install snowflake-connector-python`, "
-              "or `uv run --with snowflake-connector-python python3 sfrun.py ...`.", file=sys.stderr)
+        hint = snow_cli_python()
+        print("snowflake-connector-python is not installed for this Python. "
+              + (f"The Snowflake CLI's bundled Python has it: run `{hint} {sys.argv[0]} ...`. " if hint else "")
+              + "Or: `pip install snowflake-connector-python`, or "
+                "`uv run --with snowflake-connector-python python3 sfrun.py ...`.", file=sys.stderr)
         return 3
 
-    try:
-        conn = snowflake.connector.connect(
-            connection_name=args.connection,
-            session_parameters={"QUERY_TAG": QUERY_TAG, "STATEMENT_TIMEOUT_IN_SECONDS": args.timeout},
-        )
-    except Exception as e:  # auth, network, missing connection name, ...
-        msg = (str(e).strip().splitlines() or [""])[0]
-        print(json.dumps({"ok": False, "error": f"could not connect with '{args.connection}': {msg[:300]}"}))
-        return 3
-    started, ok, failed = time.time(), 0, 0
-    try:
-        cur = conn.cursor()
-        if args.personal_user:
-            cur.execute("USE SECONDARY ROLES NONE")  # fixed statement: only removes privileges
-        stmt_no: dict[str, int] = {}
-        for pid, stmt in batch:
-            stmt_no[pid] = stmt_no.get(pid, 0) + 1
-            rec = {"part": pid, "stmt": stmt_no[pid]}
-            t0 = time.time()
-            try:
-                cur.execute(stmt)
-                cols = [d[0].lower() for d in (cur.description or [])]
-                rows = cur.fetchmany(args.max_rows + 1) if cols else []
-                rec.update({"ok": True, "elapsed_s": round(time.time() - t0, 1), "query_id": cur.sfqid})
-                rec.update(shape_result(cols, rows, args.max_rows, args.keep_empty))
-                ok += 1
-            except sf_errors.Error as e:
-                msg = (str(e).strip().splitlines() or [""])[0]
-                rec.update({"ok": False, "elapsed_s": round(time.time() - t0, 1),
-                            "errno": getattr(e, "errno", None), "error": msg[:300]})
-                failed += 1
-            if args.format == "table":
-                print_table(rec)
+    part_timeouts = dict(PART_TIMEOUTS)
+    for spec in args.part_timeout or []:
+        pid, _, secs = spec.partition("=")
+        if not secs.isdigit():
+            print(json.dumps({"ok": False, "error": f"--part-timeout expects PART=SECONDS, got {spec!r}"}))
+            return 2
+        part_timeouts[pid.strip().upper()] = int(secs)
+
+    # stdout carries only our JSON lines: anything the connector prints (SSO "Initiating login
+    # request... / Going to open: ..." messages, from Python or its native core) goes to stderr.
+    with stdout_reserved_for_records() as out:
+        def emit(obj) -> None:
+            if args.format == "table" and "part" in obj:
+                print_table(obj, out)
             else:
-                print(json.dumps(rec, ensure_ascii=False, default=str), flush=True)
-    finally:
-        conn.close()
-    elapsed = time.time() - started
-    summary = {"summary": {"statements": ok + failed, "ok": ok, "failed": failed,
-                           "elapsed_s": round(elapsed, 1),
-                           "est_credits": round(elapsed / 3600 * args.credits_per_hour, 3)}}
-    print(json.dumps(summary))
+                print(json.dumps(obj, ensure_ascii=False, default=str), file=out, flush=True)
+
+        try:
+            conn = snowflake.connector.connect(
+                connection_name=args.connection,
+                session_parameters={"QUERY_TAG": QUERY_TAG, "STATEMENT_TIMEOUT_IN_SECONDS": args.timeout},
+            )
+        except Exception as e:  # auth, network, missing connection name, ...
+            emit({"ok": False, "error": f"could not connect with '{args.connection}': {one_line_error(e)}"})
+            return 3
+        started, ok, failed = time.time(), 0, 0
+        try:
+            cur = conn.cursor()
+            if args.personal_user:
+                cur.execute("USE SECONDARY ROLES NONE")  # fixed statement: only removes privileges
+            current_timeout = args.timeout
+            stmt_no: dict[str, int] = {}
+            for pid, stmt in batch:
+                stmt_no[pid] = stmt_no.get(pid, 0) + 1
+                rec = {"part": pid, "stmt": stmt_no[pid], "reads": reads_of(stmt)}
+                t0 = time.time()
+                try:
+                    wanted = part_timeouts.get(pid, args.timeout)
+                    if wanted != current_timeout:  # fixed statement with an integer: the runner's own timeout
+                        cur.execute(f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {int(wanted)}")
+                        current_timeout = wanted
+                    cur.execute(stmt)
+                    cols = [d[0].lower() for d in (cur.description or [])]
+                    rows = cur.fetchmany(args.max_rows + 1) if cols else []
+                    rec.update({"ok": True, "elapsed_s": round(time.time() - t0, 1), "query_id": cur.sfqid})
+                    rec.update(shape_result(cols, rows, args.max_rows, args.keep_empty))
+                    ok += 1
+                except sf_errors.Error as e:
+                    rec.update({"ok": False, "elapsed_s": round(time.time() - t0, 1),
+                                "errno": getattr(e, "errno", None), "error": one_line_error(e)})
+                    if pid in part_timeouts:
+                        rec["timeout_s"] = part_timeouts[pid]
+                    failed += 1
+                emit(rec)
+        finally:
+            conn.close()
+        elapsed = time.time() - started
+        emit({"summary": {"statements": ok + failed, "ok": ok, "failed": failed,
+                          "elapsed_s": round(elapsed, 1),
+                          "est_credits": round(elapsed / 3600 * args.credits_per_hour, 3)}})
     return 0 if failed == 0 else 1
 
 
@@ -405,6 +501,8 @@ def main(argv=None) -> int:
     ap.add_argument("--personal-user", action="store_true",
                     help="run USE SECONDARY ROLES NONE first (setup.md 'own user' alternative)")
     ap.add_argument("--timeout", type=int, default=300, help="per-statement timeout in seconds (default 300)")
+    ap.add_argument("--part-timeout", action="append", metavar="PART=SECONDS",
+                    help="timeout for one part, e.g. 04B=600 (00B is always 60 unless overridden)")
     ap.add_argument("--max-rows", type=int, default=100, help="rows returned per statement (default 100)")
     ap.add_argument("--keep-empty", action="store_true", help="keep columns that are NULL in every row")
     ap.add_argument("--credits-per-hour", type=float, default=1.0,

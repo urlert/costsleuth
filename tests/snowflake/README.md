@@ -3,7 +3,9 @@
 **Offline checks** need no account. Run them before every change:
 ```bash
 python3 -m unittest discover -s tests/snowflake                  # runner, allowlist, every query part
-pip install sqlglot && python3 tests/snowflake/lint_queries.py   # parse, verified columns, time bounds
+pip install -r requirements-dev.txt                              # sqlglot, needed by the lint
+python3 tests/snowflake/lint_queries.py                          # parse, verified columns, time bounds
+python3 -m unittest discover -s tests/report                     # report renderer
 ```
 
 There are two ways to test against Snowflake:

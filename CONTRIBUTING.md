@@ -82,7 +82,8 @@ Conventions:
    ```bash
    python3 -m unittest discover -s tests/snowflake        # runner, allowlist, every query part
    python3 -m unittest discover -s tests/report           # report renderer (HTML stays self-contained, anonymize)
-   pip install sqlglot && python3 tests/snowflake/lint_queries.py   # parse, verified columns, time bounds
+   pip install -r requirements-dev.txt                    # sqlglot, for the lint
+   python3 tests/snowflake/lint_queries.py                 # parse, verified columns, time bounds
    claude plugin validate . --strict                       # packaging
    ```
 2. Try the skill locally without installing:

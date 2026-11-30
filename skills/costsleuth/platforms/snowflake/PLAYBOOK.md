@@ -22,14 +22,15 @@ python3 <this folder>/scripts/sfrun.py --list                               # pa
 python3 <this folder>/scripts/sfrun.py --print 04B --set WAREHOUSE_NAME=BI_WH --set CURRENT_AUTO_SUSPEND_S=600
 ```
 
-- **Batch per phase** to keep logins and round trips down. Exception: run `00B` alone with `--timeout 60` (see Phase 0).
+- **Batch per phase** to keep logins and round trips down. The runner gives `00B` its own 60 s limit, so all of preflight can be one batch. `--part-timeout 04B=600` sets a limit for any other part.
+- **Output:** one JSON record per statement on stdout, with `reads` naming the usage views it read (so a failed `00F` probe names its view). Errors come as one line, with the whole Snowflake message. The connector's own messages (e.g. SSO login prompts) go to stderr.
 - `--personal-user` for the "own user" setup. The runner then starts the session with `USE SECONDARY ROLES NONE`.
 - **Exit codes:**
   - 0: all ok
   - 1: some statements failed (read their records)
   - 2: refused (safety or a missing placeholder)
   - 3: connector or connection problem
-- **It needs `snowflake-connector-python`.** If it's missing, use `uv run --with snowflake-connector-python python3 .../sfrun.py ...`, or ask the user to install it. Don't install packages without asking.
+- **It needs `snowflake-connector-python`.** If it's missing, the runner's error names the Python bundled with the Snowflake CLI, which already has the connector (Homebrew/pipx installs); run `sfrun.py` with that. Otherwise use `uv run --with snowflake-connector-python python3 .../sfrun.py ...`, or ask the user to install it. Don't install packages without asking.
 
 ### Option 2: Snowflake CLI
 
@@ -64,6 +65,8 @@ Pass the statement text, one statement per call. `03 [B]` needs two statements i
 | `$EXCLUDE_USERS` | Quoted list of automation users to hide in `03 [E]` | `''` |
 | `$MODEL_IDENTIFIER` | A dbt `node_id` or table name from `08 [A]` | — |
 | `$TABLE_NAMES` | Uppercase quoted list from `09 [B]`/`[G]`, e.g. `'DB.SCH.T1', 'DB.SCH.T2'` | — |
+| `$ADAPTIVE_WAREHOUSES` / `$ADAPTIVE_DAYS` | For `02 [B]`: quoted list of the `ADAPTIVE` warehouses from `03 [A]`, and its window | — / 1 |
+| `$TAG_KEY` | For `13 [D]`: a JSON key seen in `13 [C]` tag shapes, e.g. `accountId` | — |
 | `$QUERY_IDS`, `$MIN_START`, `$MAX_START` | For `06 [D]`: query IDs (quoted list) and the earliest/latest of their start times | — |
 | `$UNUSED_DAYS` / `$MIN_TABLE_GB` | Unused-table window and size floor | 90 / 10 |
 
@@ -78,7 +81,7 @@ On top of [safety.md](../../safety.md), the following are also allowed:
 - `SHOW GRANTS`
 - `CURRENT_*()` context functions
 
-The runner sets its timeout and query tag as connection parameters, not with statements. The `SNOWFLAKE.ACCOUNT_USAGE` / `ORGANIZATION_USAGE` views are the only data you read.
+The runner sets its timeout and query tag as connection parameters. For a part with its own limit (e.g. `00B`), it issues a fixed `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = <n>` itself. You never issue `ALTER SESSION` yourself. The `SNOWFLAKE.ACCOUNT_USAGE` / `ORGANIZATION_USAGE` views are the only data you read.
 
 ## Windows and latency
 
@@ -102,7 +105,7 @@ The runner sets its timeout and query tag as connection parameters, not with sta
 ## Large accounts
 
 **Switch to this mode when any of these is true:**
-- `00 [C]` shows more than about **1M `QUERY_HISTORY` rows per day**;
+- `00 [C]` shows more than about **1M `QUERY_HISTORY` rows** in `rows_last_full_day`;
 - any statement runs longer than about 2 minutes;
 - the account has hundreds of thousands of tables.
 
@@ -111,8 +114,11 @@ The runner sets its timeout and query tag as connection parameters, not with sta
 2. **Prefer attribution-based parts:** `06 [A]`/`[B]`, `07 [A]`, `12 [C]`, `13 [A]`/`[C]`.
 3. **Narrow with `$QH_FILTER`** to the top warehouses from `02 [A]` (e.g. `warehouse_name IN ('ETL_WH','BI_WH')`), or to the dbt service user for `08`.
 4. **Fetch query text separately.** Ranking parts don't read query text for the whole window: their samples come from the last day only. For any other row, fetch the text with `06 [D]` using `last_query_id` / `last_start`.
-5. **Skip the heaviest parts unless the funnel points there.** That's `07 [D]` and `11 [A]`; for `11 [A]`, start with `UNUSED_DAYS=30`.
-6. **A larger warehouse needs the user's explicit OK** and an agreed credit budget, and a human resizes `COSTSLEUTH_WH` (the role can't). Narrow first.
+5. **Skip the heaviest parts unless the funnel points there.** That's `07 [D]`, `11 [A]` and `02 [B]`.
+   - For `11 [A]`, start with `UNUSED_DAYS=30`.
+   - `02 [B]` defaults to one day and only the `ADAPTIVE` warehouses. If it still times out, report Adaptive Warehouse cost from `02 [A]` and note the per-query gap.
+6. **Label the windows.** Findings built from `QH_DAYS` parts and findings built from metering parts cover different periods. Set each finding's `window` in the findings JSON (e.g. `"query history: last 3 days, scaled ×10"`), and the tenant table's compute/storage windows (report/findings-format.md).
+7. **A larger warehouse needs the user's explicit OK** and an agreed credit budget, and a human resizes `COSTSLEUTH_WH` (the role can't). Narrow first.
 
 ## Rates and billing rules
 
@@ -142,10 +148,10 @@ The runner sets its timeout and query tag as connection parameters, not with sta
 ## Phase 0: Preflight
 
 1. Ask the SKILL.md preflight questions in one message.
-2. Run `00A`. **Stop (safety.md §2) if:**
+2. Run `00A`–`00F` as one runner batch: the runner limits `00B` to 60 s on its own. With other tools, run `00A` first, then `00B` alone with a short timeout, then the rest. Check `00A` first. **Stop (safety.md §2) if:**
    - `secondary_roles` lists any role or `ALL`, or
    - `primary_role` is an admin role: `ACCOUNTADMIN`, `SYSADMIN`, `SECURITYADMIN`, `USERADMIN`, `ORGADMIN` or `GLOBALORGADMIN`.
-3. Run `00B` **alone with a 60-second timeout**. Everything it returns has to fit one of these:
+3. Check `00B`. Everything it returns has to fit one of these:
 
    | Fine | Not read-only, stop |
    |---|---|
@@ -161,7 +167,7 @@ The runner sets its timeout and query tag as connection parameters, not with sta
    2. Confirm that `00A` passed: a non-admin role and no secondary roles.
    3. Ask the user to confirm the role is read-only (e.g. it's the `COSTSLEUTH_RO` role from setup.md, or they checked its grants in Snowsight).
    4. Continue only after they confirm, and note "grants not verified" in the report's caveats.
-4. Run `00C`, `00D`, `00E` and `00F` together. `00C` gives freshness and **scale**: decide on large-account mode now. `00D`/`00E` say whether attribution and access history are populated. `00F` probes every view; a failed probe means the role can't read it:
+4. `00C` gives freshness and **scale** (`rows_last_full_day`): decide on large-account mode now. `00D`/`00E` say whether attribution and access history are populated. `00F` probes every view: a failed probe (its record's `reads` names the view) means the role can't read it:
 
    | Missing or empty | Use instead |
    |---|---|
@@ -192,7 +198,7 @@ The runner sets its timeout and query tag as connection parameters, not with sta
 
 ## Phase 2: Compute resources
 
-1. Run `02A`. Pick the warehouses making up ~80% of compute (no more than 5), plus any with a large delta. Reconcile: `credits_attributed_queries + idle_credits = credits_compute`. If a warehouse has `hours_missing_attribution` or is `ADAPTIVE` in `03`, ignore its idle figures and run `02B`.
+1. Run `02A`. Pick the warehouses making up ~80% of compute (no more than 5), plus any with a large delta. Reconcile: `credits_attributed_queries + idle_credits = credits_compute`. If a warehouse has `hours_missing_attribution` or is `ADAPTIVE` in `03`, ignore its idle figures. Run `02B` with those warehouses in `$ADAPTIVE_WAREHOUSES`. It's heavy on large accounts; if it times out, keep `02A`'s credits and note the gap.
 2. Run `03A` (or `03B`/`03C`) for configuration, and `03D` for who changes it.
    - If SHOW is refused (some MCP read-only modes), ask the user to paste `SHOW WAREHOUSES` output from Snowsight, or record a data gap.
    - If one automation user dominates `03D`, check SF17 before recommending any warehouse setting, and pass that user in `$EXCLUDE_USERS` to `03E`.
@@ -215,7 +221,10 @@ The runner sets its timeout and query tag as connection parameters, not with sta
 - Run `06A`/`06B` (or `06C`) for the single most expensive queries and procedures/tasks, and `07A` (or `07B`) for recurring fingerprints. Run `07C` for exact repeats (SF5).
 - Run `07D` only when the top of `07A`/`07B` is dominated by fingerprints with `runs` = 1 or 2. That pattern means unique IDs in the query text are splitting one workload into many.
 - **Always run `12A`/`12B`** (and `12C` with attribution): compute burned by failed, timed-out and cancelled queries (SF16).
-- **Multi-tenant accounts** (one database per customer), or when the user asks who the cost is for: run `13A` (or `13B`) and `13C`. Add the "Cost by database / tenant" report section.
+- **Multi-tenant accounts** (one database per customer), or when the user asks who the cost is for:
+  - Run `13A` (or `13B`) and `13C`. `13C` groups query tags by shape, with IDs stripped.
+  - If the tags are JSON with a tenant key, run `13D` with `$TAG_KEY` (e.g. `accountId`).
+  - Add the "Cost by database / tenant" report section, with storage per database from `10A`. Its window usually differs from compute's, so label both.
 - Attribute every top workload: user or service account, role, `query_tag`, warehouse, and the tool if known. Name service users by what they are (e.g. "the Looker service user").
 - Queries of ~100 ms or less are missing from attribution. High volumes of them show up as warehouse idle time (SF4) and cloud services (SF11), not here.
 - Check SF7 (`scan_ratio`), SF3 (spill), SF5 (repeats) and SF15 (advisory).
@@ -278,6 +287,7 @@ These are prompts to investigate, not findings.
 - On large accounts, agree a budget with the user before the heavy parts (e.g. 2–5 credits), and use §Large accounts.
 - The warehouse has a 10-minute statement timeout and a resource monitor (setup.md). The runner adds its own per-statement timeout (default 300 s).
 - The heavy parts are:
+  - `02B` (`QUERY_METERING_HISTORY`) on large accounts;
   - `11A` and `09C`, which flatten `ACCESS_HISTORY`;
   - `07D` and `08`, which scan query text;
   - `04B`, a window function over one warehouse's queries.

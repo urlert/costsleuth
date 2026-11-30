@@ -164,6 +164,14 @@ def top_actions(doc: dict) -> list[str]:
             f"{f['effort'].lower()} effort" for f in ordered_findings(doc)[:3]]
 
 
+def tenant_columns(sp: dict) -> list[str]:
+    """Tenant table headers, labeled with each column's data window when given."""
+    def label(name, key):
+        return f"{name} ({sp[key]})" if sp.get(key) else name
+    return ["Database / tenant", label("Compute", "by_tenant_compute_window"),
+            label("Storage", "by_tenant_storage_window"), "Share"]
+
+
 def finding_key(f: dict) -> str:
     return (f.get("pattern") or f["title"]).upper() + "|" + ",".join(sorted(r.upper() for r in f.get("resources") or []))
 
@@ -243,7 +251,7 @@ def render_markdown(doc: dict, comparison: dict | None = None, summary_only: boo
         L.append(f"**Trend:** {sp['trend_note']}\n")
     if sp.get("by_tenant"):
         L.append("**Cost by database / tenant**" + (f" ({sp['by_tenant_note']})" if sp.get("by_tenant_note") else "") + "\n")
-        L.append(md_table(["Database / tenant", "Compute", "Storage", "Share"],
+        L.append(md_table(tenant_columns(sp),
                           [[t["name"], money(t.get("compute"), cur), money(t.get("storage"), cur), pct(t.get("share"))]
                            for t in sp["by_tenant"]]) + "\n")
 
@@ -260,6 +268,8 @@ def render_markdown(doc: dict, comparison: dict | None = None, summary_only: boo
         ev = f["evidence"].strip()
         L.append("- **Evidence:** " + (ev if "\n" not in ev else "\n  " + ev.replace("\n", "\n  "))
                  + f" (queries: {', '.join(f'`{q}`' for q in f['queries'])})")
+        if f.get("window"):
+            L.append(f"- **Data window:** {f['window']}")
         if f.get("evidence_table"):
             t = f["evidence_table"]
             L.append("\n" + "\n".join("  " + line for line in md_table(t["columns"], t["rows"]).splitlines()) + "\n")
@@ -542,7 +552,7 @@ def render_html(doc: dict, comparison: dict | None = None, summary_only: bool = 
     if sp.get("by_tenant"):
         H.append("<h3>Cost by database / tenant</h3>"
                  + (f'<p class="meta">{inline(sp["by_tenant_note"])}</p>' if sp.get("by_tenant_note") else ""))
-        H.append(html_table(["Database / tenant", "Compute", "Storage", "Share"],
+        H.append(html_table(tenant_columns(sp),
                             [[esc(t["name"]), (esc(money(t.get("compute"), cur)), t.get("compute") or 0),
                               (esc(money(t.get("storage"), cur)), t.get("storage") or 0),
                               (esc(pct(t.get("share"))), t.get("share") or 0)] for t in sp["by_tenant"]]))
@@ -563,6 +573,8 @@ def render_html(doc: dict, comparison: dict | None = None, summary_only: bool = 
                                                 [[esc(v) for v in r] for r in f["evidence_table"]["rows"]], sortable=False)
                                      if f.get("evidence_table") else "")
         H.append(f"<dt>Evidence</dt><dd><details><summary>Show evidence (queries: {esc(', '.join(f['queries']))})</summary>{ev}</details></dd>")
+        if f.get("window"):
+            H.append(f"<dt>Data window</dt><dd>{inline(f['window'])}</dd>")
         H.append(f"<dt>Why it costs money</dt><dd>{block(f['why'])}</dd>")
         fix = block(fx.get("summary", ""))
         if fx.get("sql"):

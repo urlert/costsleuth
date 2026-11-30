@@ -12,7 +12,7 @@ costsleuth is an [Agent Skill](https://agentskills.io): a packaged method that t
 
 **Read-only by design.** costsleuth only reads usage and metadata views through a dedicated least-privilege role. It never changes anything. Every fix is code for you to review and run.
 
-**Status:** v0.2 preview. Snowflake is supported. The queries are checked against current Snowflake documentation, linted and tested offline, and have had a first run on a large production account ([feedback](https://github.com/urlert/costsleuth/issues/1)). More live validation is in progress ([test kit](tests/snowflake/)). Please [open an issue](https://github.com/urlert/costsleuth/issues) when something doesn't work on your account.
+**Status:** v0.4 preview. Snowflake is supported. The queries are checked against current Snowflake documentation, linted and tested offline, and have had a first run on a large production account ([feedback](https://github.com/urlert/costsleuth/issues/1)). More live validation is in progress ([test kit](tests/snowflake/)). Please [open an issue](https://github.com/urlert/costsleuth/issues) when something doesn't work on your account.
 
 ## What it finds
 
@@ -47,7 +47,7 @@ See the [example report](examples/snowflake-sample-report.md). Download [the HTM
 
 | Platform | Status |
 |---|---|
-| Snowflake | ✅ v0.2 |
+| Snowflake | ✅ v0.4 |
 | Databricks | Planned |
 | BigQuery | Planned |
 | Others | Best effort: the agent applies the same method using the platform's docs |
@@ -78,6 +78,8 @@ git clone https://github.com/urlert/costsleuth.git
 mkdir -p .agents/skills && cp -R costsleuth/skills/costsleuth .agents/skills/
 ```
 (Claude Code also reads `.claude/skills/` and `~/.claude/skills/`.) Outside Claude Code, support is untested so far.
+
+**Updating:** run `claude plugin update costsleuth@costsleuth` (Claude Code) or `devin plugins update costsleuth` (Devin CLI), or pull the repo again for copied folders. Then **start a new agent session**: one that's already running can keep using the old version.
 
 ### 3. Ask
 

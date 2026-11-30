@@ -5,10 +5,10 @@
 -- Views   : SHOW GRANTS; ACCOUNT_USAGE.* (probes); ORGANIZATION_USAGE.USAGE_IN_CURRENCY_DAILY (optional)
 -- Params  : $ROLE_NAME (the primary role returned by [A]); $LOOKBACK_DAYS (default 30)
 -- Output  : see each part.
--- Notes   : Run [A] first, then [B] on its own with a short timeout (runner: --timeout 60).
---           SHOW GRANTS can hang on roles with very many grants; if it times out, follow the
---           "couldn't verify" path in PLAYBOOK §Phase 0. Then run [C]-[F] (and [G] optionally)
---           together. Failures in [D]-[G] are expected on some accounts: they only select fallbacks.
+-- Notes   : [B] (SHOW GRANTS) can hang on roles with very many grants. The runner always gives it
+--           its own 60 s limit, so [A]-[F] can run as one batch; with other tools, run [B] alone with
+--           a short timeout. If it times out, follow the "couldn't verify" path in PLAYBOOK §Phase 0.
+--           Failures in [D]-[G] are expected on some accounts: they only select fallbacks.
 
 -- [A] Who am I? secondary_roles must be empty: {"roles":"","value":""} or similar with no roles.
 --     If it lists roles or "ALL", the session may hold write privileges (PLAYBOOK §0).
@@ -28,18 +28,18 @@ SELECT CURRENT_ORGANIZATION_NAME() AS organization_name,
 --     Time-limit this (60 s). On roles with thousands of grants it may never return.
 SHOW GRANTS TO ROLE $ROLE_NAME;
 
--- [C] Core usage data: reachable, how fresh, and how big? rows_per_day for QUERY_HISTORY decides
---     whether to use large-account mode (PLAYBOOK §Large accounts).
---     Latency: metering up to 3-6 h, queries up to 45 min.
-SELECT 'WAREHOUSE_METERING_HISTORY' AS view_name,
-       MIN(start_time) AS earliest, MAX(start_time) AS latest, COUNT(*) AS rows_in_window,
-       COUNT(*) / $LOOKBACK_DAYS AS rows_per_day
+-- [C] Core usage data: reachable, how fresh, and how big? Only the last full day is counted:
+--     enough to decide on large-account mode (PLAYBOOK §Large accounts) and cheap even at
+--     millions of queries a day. Latency: metering up to 3-6 h, queries up to 45 min.
+SELECT 'WAREHOUSE_METERING_HISTORY'                AS view_name,
+       MAX(start_time)                             AS latest,
+       COUNT_IF(start_time < CURRENT_DATE())       AS rows_last_full_day
 FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY
-WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+WHERE start_time >= DATEADD('day', -1, CURRENT_DATE())
 UNION ALL
-SELECT 'QUERY_HISTORY', MIN(start_time), MAX(start_time), COUNT(*), COUNT(*) / $LOOKBACK_DAYS
+SELECT 'QUERY_HISTORY', MAX(start_time), COUNT_IF(start_time < CURRENT_DATE())
 FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
-WHERE start_time >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE());
+WHERE start_time >= DATEADD('day', -1, CURRENT_DATE());
 
 -- [D] Per-query credit attribution populated? (data from mid-Aug 2024; latency up to 8 h;
 --     excludes queries <= ~100 ms, idle time and Adaptive Warehouses). 0 rows -> estimate fallbacks.

@@ -48,6 +48,18 @@ class Markdown(unittest.TestCase):
         self.assertNotIn("### F1.", md)
         self.assertNotIn("## Appendix", md)
 
+    def test_windows_are_labeled(self):
+        doc = copy.deepcopy(EXAMPLE)
+        doc["findings"][0]["window"] = "query history: last 3 days, scaled ×10"
+        doc["spend"]["by_tenant"] = [{"name": "TENANT_A", "compute": 100, "storage": 20, "share": 0.5}]
+        doc["spend"]["by_tenant_compute_window"] = "last 3 days, ×10"
+        doc["spend"]["by_tenant_storage_window"] = "30-day average"
+        md, page = rr.render_markdown(doc), rr.render_html(doc)
+        for out in (md, page):
+            self.assertIn("query history: last 3 days, scaled ×10", out)
+            self.assertIn("Compute (last 3 days, ×10)", out)
+            self.assertIn("Storage (30-day average)", out)
+
     def test_assumed_rate_banner(self):
         doc = copy.deepcopy(EXAMPLE)
         doc["meta"]["unit_price_source"] = "assumed"

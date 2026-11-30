@@ -24,6 +24,7 @@ SAMPLES = [
     "TABLE_NAMES='DB.SCH.T1', 'DB.SCH.T2'", "QUERY_IDS='01b2-0001', '01b2-0002'",
     "MIN_START=2026-11-28 00:00:00", "MAX_START=2026-11-29 23:59:59",
     "EXCLUDE_USERS='OPTIMIZER_SVC'", "QH_FILTER=warehouse_name IN ('BI_WH')",
+    "ADAPTIVE_WAREHOUSES='ADAPT_WH'", "TAG_KEY=accountId",
 ]
 
 
@@ -44,6 +45,8 @@ class SplitAndCheck(unittest.TestCase):
             "DESCRIBE TABLE x",
             "SELECT REGEXP_REPLACE(q, $$'[^']*'$$, $$'?'$$) FROM t",
             "SELECT created, deleted, credits_used, last_altered FROM t ORDER BY 1 DESC",
+            "SELECT GET(TRY_PARSE_JSON(query_tag), 'accountId')::STRING FROM t",
+            "SELECT INSERT('abc', 1, 1, 'x')",
         ]:
             sfrun.check_read_only(ok)
 
@@ -59,6 +62,9 @@ class SplitAndCheck(unittest.TestCase):
             "USE ROLE ACCOUNTADMIN",
             "EXPLAIN SELECT 1 ->> SELECT 1",
             "CREATE TABLE t AS SELECT 1",
+            "GET @my_stage file:///tmp/",
+            "WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a",
+            "SELECT 1 FROM t WHERE x IN (SELECT 1) UNION SELECT 2 ->> DELETE FROM t",
         ]:
             with self.assertRaises(sfrun.SafetyError, msg=bad):
                 sfrun.check_read_only(bad)
@@ -139,7 +145,7 @@ class FakeCursor:
         self.log.append(sql)
         self.sfqid = f"q{len(self.log)}"
         if "FAILME" in sql:
-            raise FakeError("002003 (42S02): Object 'FAILME' does not exist or not authorized.", 2003)
+            raise FakeError("002003 (42S02): SQL compilation error:\nObject 'FAILME' does not exist or not authorized.", 2003)
         self.description = [("COL_A",), ("COL_B",)]
         self._rows = [(1, 2.5), (2, None)]
         return self
@@ -167,6 +173,9 @@ def install_fake_connector(log, captured):
 
     def connect(**kwargs):
         captured.update(kwargs)
+        # what the real connector does for externalbrowser SSO: plain print() to stdout
+        print("Initiating login request with your identity provider. A browser window should have opened.")
+        print("Going to open: https://example.invalid/sso?x=1 to authenticate...")
         return FakeConn(log, kwargs)
 
     conn_mod.connect, conn_mod.errors = connect, err_mod
@@ -188,10 +197,45 @@ class RunnerWithFakeConnector(unittest.TestCase):
                 sys.modules[k] = v
 
     def run_main(self, argv):
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+        buf, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
             code = sfrun.main(argv)
+        self.stderr = err.getvalue()
+        # every stdout line must be JSON: connector chatter (SSO messages) belongs on stderr
         return code, [json.loads(l) for l in buf.getvalue().splitlines() if l.strip()]
+
+    def test_connector_messages_go_to_stderr(self):
+        code, out = self.run_main(["--sql", "SELECT 1"])
+        self.assertEqual(code, 0)
+        self.assertIn("Initiating login request", self.stderr)
+        self.assertTrue(all(isinstance(o, dict) for o in out))
+
+    def test_full_error_on_one_line_and_reads_label(self):
+        _, out = self.run_main(["--sql", "SELECT 1 FROM SNOWFLAKE.ACCOUNT_USAGE.FAILME LIMIT 0"])
+        rec = out[0]
+        self.assertFalse(rec["ok"])
+        self.assertIn("does not exist or not authorized", rec["error"])
+        self.assertNotIn("\n", rec["error"])
+        self.assertEqual(rec["reads"], ["FAILME"])
+
+    def test_grants_check_gets_its_own_timeout_inside_a_batch(self):
+        code, out = self.run_main(["--timeout", "300", "--set", "ROLE_NAME=COSTSLEUTH_RO", "00A", "00B", "00C"])
+        self.assertEqual(code, 0)
+        i_show = next(i for i, s in enumerate(self.log) if "SHOW GRANTS TO ROLE COSTSLEUTH_RO" in s)
+        self.assertEqual(self.log[i_show - 1], "ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 60")
+        self.assertEqual(self.log[i_show + 1], "ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 300")
+        rec_c = next(o for o in out if o.get("part") == "00C")
+        self.assertEqual(rec_c["reads"], ["QUERY_HISTORY", "WAREHOUSE_METERING_HISTORY"])
+
+    def test_part_timeout_option(self):
+        self.run_main(["--part-timeout", "02A=900", "02A"])
+        self.assertIn("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 900", self.log)
+
+    def test_probe_records_name_their_view(self):
+        _, out = self.run_main(["00F"])
+        reads = [o["reads"] for o in out if o.get("part") == "00F"]
+        self.assertIn(["TABLES"], reads)
+        self.assertIn(["SESSIONS"], reads)
 
     def test_batch_runs_in_one_session_and_continues_after_errors(self):
         code, out = self.run_main(["--personal-user", "--timeout", "120", "00A",
@@ -217,6 +261,48 @@ class RunnerWithFakeConnector(unittest.TestCase):
         code, _ = self.run_main(["04A"])  # needs $WAREHOUSE_NAME
         self.assertEqual(code, 2)
         self.assertEqual(self.captured, {})
+
+
+class NativeStdoutWrites(unittest.TestCase):
+    """The real connector's native core writes SSO messages straight to file descriptor 1, which
+    Python-level redirection can't catch. Run the runner in a subprocess with a fake connector that
+    does exactly that, and check stdout still carries only JSON."""
+
+    def test_fd_level_writes_go_to_stderr(self):
+        import os
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = pathlib.Path(tmp, "snowflake", "connector")
+            pkg.mkdir(parents=True)
+            pathlib.Path(tmp, "snowflake", "__init__.py").write_text("")
+            (pkg / "errors.py").write_text("class Error(Exception):\n    errno = 0\n")
+            (pkg / "__init__.py").write_text(
+                "import os\nfrom . import errors\n"
+                "class _Cur:\n"
+                "    description = [('X',)]\n    sfqid = 'q1'\n"
+                "    def execute(self, sql):\n        os.write(1, b'native: running query\\n')\n        return self\n"
+                "    def fetchmany(self, n):\n        return [(1,)]\n"
+                "class _Conn:\n"
+                "    def cursor(self):\n        return _Cur()\n"
+                "    def close(self):\n        pass\n"
+                "def connect(**kw):\n"
+                "    os.write(1, b'Initiating login request with your identity provider.\\n')\n"
+                "    print('Going to open: https://example.invalid to authenticate...')\n"
+                "    return _Conn()\n")
+            env = dict(os.environ, PYTHONPATH=tmp)
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "skills/costsleuth/platforms/snowflake/scripts/sfrun.py"),
+                 "--sql", "SELECT 1", "--sql", "SELECT 2"],
+                capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = [l for l in proc.stdout.splitlines() if l.strip()]
+        self.assertEqual(len(lines), 3)  # two records and the summary, nothing else
+        for line in lines:
+            json.loads(line)
+        self.assertIn("Initiating login request", proc.stderr)
+        self.assertIn("Going to open", proc.stderr)
+        self.assertIn("native: running query", proc.stderr)
 
 
 if __name__ == "__main__":

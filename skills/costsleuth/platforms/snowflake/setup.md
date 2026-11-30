@@ -134,6 +134,16 @@ pip install snowflake-connector-python      # or let the agent run it via: uv ru
 python3 <skill folder>/platforms/snowflake/scripts/sfrun.py -c costsleuth 00A   # quick test
 ```
 
+**Already have the Snowflake CLI?** Its bundled Python includes the connector, so nothing needs installing. Find it and run the runner with it:
+
+```bash
+SNOW_PY="$(dirname "$(python3 -c 'import os,shutil; print(os.path.realpath(shutil.which("snow")))')")/python"
+"$SNOW_PY" <skill folder>/platforms/snowflake/scripts/sfrun.py -c costsleuth 00A
+# Homebrew example: /opt/homebrew/Cellar/snowflake-cli/<version>/libexec/bin/python
+```
+
+That works for Homebrew and pipx installs. The standalone installer ships a binary without a reusable Python. If the connector is missing, the runner's error message suggests this path automatically.
+
 Keep the connection in `connections.toml`. The Python connector's support for `[connections.<name>]` sections in `config.toml` isn't documented.
 
 #### SSO (browser login)

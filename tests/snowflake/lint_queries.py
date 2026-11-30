@@ -5,7 +5,7 @@ For every labeled part: fill placeholders with sample values, then check that
   * every column read from a SNOWFLAKE view is in the docs-verified column list below,
   * every statement reading a history view is time-bounded (DATEADD) unless it's a LIMIT 0 probe.
 
-Run:  pip install sqlglot && python3 tests/snowflake/lint_queries.py
+Run:  pip install -r requirements-dev.txt && python3 tests/snowflake/lint_queries.py
 When you use a new column, verify it in the Snowflake docs and add it to VIEW_COLUMNS.
 """
 import importlib.util
@@ -13,9 +13,12 @@ import pathlib
 import re
 import sys
 
-import sqlglot
-from sqlglot import exp
-from sqlglot.optimizer.scope import traverse_scope
+try:
+    import sqlglot
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+except ImportError:
+    sys.exit("lint_queries.py needs sqlglot: pip install -r requirements-dev.txt")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("sfrun", ROOT / "skills/costsleuth/platforms/snowflake/scripts/sfrun.py")
@@ -28,6 +31,7 @@ SAMPLES = [
     "TABLE_NAMES='DB.SCH.T1', 'DB.SCH.T2'", "QUERY_IDS='01b2-0001', '01b2-0002'",
     "MIN_START=2026-11-28 00:00:00", "MAX_START=2026-11-29 23:59:59",
     "EXCLUDE_USERS='OPTIMIZER_SVC'", "QH_FILTER=warehouse_name IN ('BI_WH')",
+    "ADAPTIVE_WAREHOUSES='ADAPT_WH'", "TAG_KEY=accountId",
 ]
 
 # Column lists verified against docs.snowflake.com (2026-11-30). Keep in sync when adding columns.

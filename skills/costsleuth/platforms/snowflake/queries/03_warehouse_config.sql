@@ -59,6 +59,28 @@ LIMIT 50;
 --     changes in spend: resizes, auto-suspend changes, new warehouses, cluster changes).
 --     Put automated users from [D] in $EXCLUDE_USERS (e.g. 'OPTIMIZER_SVC'), or leave the default.
 --     ALTER/CREATE WAREHOUSE text carries no data literals, so it isn't redacted, only truncated.
+--     QUERY_HISTORY is narrowed BEFORE the join (it's the slow part on large accounts): only the
+--     users who made these changes, and none of the bulk query types that can't be warehouse DDL.
+WITH e AS (
+    SELECT timestamp, warehouse_name, event_name, event_reason, event_state, user_name, role_name, query_id
+    FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_EVENTS_HISTORY
+    WHERE timestamp >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
+      AND event_name IN ('CREATE_WAREHOUSE', 'ALTER_WAREHOUSE', 'RESIZE_WAREHOUSE',
+                         'DROP_WAREHOUSE', 'CONVERT_WAREHOUSE')
+      AND COALESCE(user_name, '') NOT IN ($EXCLUDE_USERS)
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY query_id, warehouse_name, event_name ORDER BY timestamp DESC) = 1
+    ORDER BY timestamp DESC
+    LIMIT 100
+), q AS (
+    SELECT query_id, query_text
+    FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
+    WHERE start_time >= DATEADD('day', -$QH_DAYS - 1, CURRENT_DATE())
+      AND user_name IN (SELECT DISTINCT user_name FROM e WHERE user_name IS NOT NULL)
+      AND query_type NOT IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'COPY', 'UNLOAD',
+                             'CREATE_TABLE_AS_SELECT', 'SHOW', 'DESCRIBE', 'USE', 'ALTER_SESSION',
+                             'BEGIN_TRANSACTION', 'COMMIT', 'ROLLBACK', 'CALL', 'PUT_FILES', 'GET_FILES')
+      AND query_id IN (SELECT query_id FROM e)
+)
 SELECT e.timestamp,
        e.warehouse_name,
        e.event_name,
@@ -67,14 +89,6 @@ SELECT e.timestamp,
        e.user_name,
        e.role_name,
        LEFT(REGEXP_REPLACE(q.query_text, $$\s+$$, ' '), 300) AS statement_text
-FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_EVENTS_HISTORY e
-LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY q
-       ON q.query_id = e.query_id
-      AND q.start_time >= DATEADD('day', -$QH_DAYS - 1, CURRENT_DATE())
-WHERE e.timestamp >= DATEADD('day', -$LOOKBACK_DAYS, CURRENT_DATE())
-  AND e.event_name IN ('CREATE_WAREHOUSE', 'ALTER_WAREHOUSE', 'RESIZE_WAREHOUSE',
-                       'DROP_WAREHOUSE', 'CONVERT_WAREHOUSE')
-  AND COALESCE(e.user_name, '') NOT IN ($EXCLUDE_USERS)
-QUALIFY ROW_NUMBER() OVER (PARTITION BY e.query_id, e.warehouse_name, e.event_name ORDER BY e.timestamp DESC) = 1
-ORDER BY e.timestamp DESC
-LIMIT 100;
+FROM e
+LEFT JOIN q ON q.query_id = e.query_id
+ORDER BY e.timestamp DESC;

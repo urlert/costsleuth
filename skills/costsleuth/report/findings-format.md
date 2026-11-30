@@ -66,6 +66,7 @@ The renderer uses only the Python standard library. Without Python, write the Ma
 | `trend_note` | no | 1–3 sentences with dates |
 | `daily` | no | `[{ "date": "2026-11-01", "values": { "<category name>": amount, ... } }]` for the stacked trend chart |
 | `by_tenant` | no | `[{ "name", "compute"?, "storage"?, "share"? }]` plus `by_tenant_note` (how compute was attributed) |
+| `by_tenant_compute_window`, `by_tenant_storage_window` | no | Data window of each column when they differ, e.g. `"last 3 days, ×10"` and `"30-day average"`. Shown in the column headers. |
 
 ## `findings[]`
 
@@ -79,6 +80,7 @@ The renderer uses only the Python standard library. Without Python, write the Ma
 | `evidence` | yes | Text with the numbers; lines starting with `- ` become bullets |
 | `evidence_table` | no | `{ "columns": [...], "rows": [[...], ...] }` |
 | `queries` | yes | `["04 [B]", "02 [A]"]` |
+| `window` | no | Data window behind the numbers when it isn't the report period, e.g. `"query history: last 3 days, scaled ×10; metering: 30 days"` (large-account mode) |
 | `fix` | yes | `{ "summary": str, "sql"?: str, "rollback"?: str, "privilege"?: str }` |
 | `savings` | yes | `{ "low": n, "high": n, "confidence": "High" \| "Medium" \| "Low", "formula": str, "assumptions"?: str }` |
 | `risk`, `effort` | yes | `"Low"`, `"Medium"` or `"High"` |
