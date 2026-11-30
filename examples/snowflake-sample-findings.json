@@ -1,0 +1,720 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "note": "Illustrative example: the account, names and numbers are synthetic.",
+    "platform": "Snowflake",
+    "account": "acme-analytics",
+    "period": {
+      "start": "2026-10-31",
+      "end": "2026-11-29",
+      "days": 30
+    },
+    "generated": "2026-11-30",
+    "currency": "USD",
+    "unit": "credit",
+    "unit_price": 2.6,
+    "unit_price_source": "user",
+    "storage_price_per_tb_month": 23,
+    "storage_price_source": "assumed",
+    "data_latency": "usage data lags by up to 8 hours; today is excluded",
+    "investigation_cost": {
+      "units": 0.35,
+      "minutes": 19
+    }
+  },
+  "summary": {
+    "text": "Acme spent **$19,700** on Snowflake in the last 30 days, **17% more** than the 30 days before. Almost all of the increase comes from one change: `TRANSFORM_WH` was resized from Medium to Large on Nov 3 (+1,010 credits, +$2,630). The nightly dbt build only got 21% faster for double the hourly rate. The biggest ongoing waste is `BI_WH`. It's awake 94% of all hours but idle 65% of the time, kept up by a 10-minute auto-suspend and Looker's 5-minute maintenance checks. Most of the estimated savings come from four low-risk configuration changes.",
+    "total_spend": 19698,
+    "previous_spend": 16908,
+    "savings_low": 6200,
+    "savings_high": 9000,
+    "overlap_note": "F6 is estimated after F1 and F2 after F3; the other findings are independent",
+    "top_actions": [
+      "Set `BI_WH` auto-suspend to 60 s: $1,700–$2,300/month, low effort",
+      "Return `TRANSFORM_WH` to Medium after fixing `fct_page_views`: $1,300–$2,000/month, low effort (check the build SLA)",
+      "Make `fct_page_views` incremental: $1,300–$1,600/month, medium effort"
+    ]
+  },
+  "spend": {
+    "categories": [
+      {
+        "name": "Compute: warehouses",
+        "amount": 16952,
+        "units": 6520,
+        "previous_amount": 14222
+      },
+      {
+        "name": "Serverless features",
+        "amount": 1469,
+        "units": 565,
+        "previous_amount": 1443
+      },
+      {
+        "name": "Cloud services (billed)",
+        "amount": 403,
+        "units": 155,
+        "previous_amount": 403
+      },
+      {
+        "name": "Storage",
+        "amount": 874,
+        "previous_amount": 840
+      }
+    ],
+    "resources": [
+      {
+        "name": "TRANSFORM_WH",
+        "detail": "Large (Medium until Nov 3)",
+        "amount": 5824,
+        "units": 2240,
+        "previous_amount": 3198,
+        "idle_share": 0.18,
+        "note": "+1,010 credits after the resize"
+      },
+      {
+        "name": "BI_WH",
+        "detail": "Medium",
+        "amount": 5148,
+        "units": 1980,
+        "previous_amount": 5044,
+        "idle_share": 0.65,
+        "note": "Awake 94% of hours"
+      },
+      {
+        "name": "LOADING_WH",
+        "detail": "Small",
+        "amount": 3640,
+        "units": 1400,
+        "previous_amount": 3640,
+        "idle_share": 0.12,
+        "note": "Healthy"
+      },
+      {
+        "name": "ADHOC_WH",
+        "detail": "Small",
+        "amount": 1352,
+        "units": 520,
+        "previous_amount": 1352,
+        "idle_share": 0.31
+      },
+      {
+        "name": "DEV_WH",
+        "detail": "Medium",
+        "amount": 988,
+        "units": 380,
+        "previous_amount": 988,
+        "idle_share": 0.72,
+        "note": "Auto-suspend 900 s"
+      }
+    ],
+    "trend_note": "Daily credits were flat at about 205/day until Nov 3, then stepped up to about 245/day. No single-day spikes; weekends run about 30% lower.",
+    "daily": [
+      {
+        "date": "2026-10-31",
+        "values": {
+          "Compute: warehouses": 373.16,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-01",
+        "values": {
+          "Compute: warehouses": 373.16,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-02",
+        "values": {
+          "Compute: warehouses": 533.08,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-03",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-04",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-05",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-06",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-07",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-08",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-09",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-10",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-11",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-12",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-13",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-14",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-15",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-16",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-17",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-18",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-19",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-20",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-21",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-22",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-23",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-24",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-25",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-26",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-27",
+        "values": {
+          "Compute: warehouses": 637.1,
+          "Serverless features": 54.41,
+          "Cloud services (billed)": 14.93,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-28",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      },
+      {
+        "date": "2026-11-29",
+        "values": {
+          "Compute: warehouses": 445.97,
+          "Serverless features": 38.09,
+          "Cloud services (billed)": 10.45,
+          "Storage": 29.13
+        }
+      }
+    ]
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "title": "`BI_WH` idles for 322 hours a month on a 10-minute auto-suspend",
+      "pattern": "SF1",
+      "resources": [
+        "BI_WH"
+      ],
+      "what": "`BI_WH` (Medium, 4 credits/hour) bills 1,980 credits, of which 1,290 (65%) are idle time. Its auto-suspend is 600 s, so after each query burst it stays up for 10 minutes.",
+      "evidence": "`02 [A]`: idle 1,290 credits, running 677 of 720 hours. `03 [A]`: `auto_suspend = 600`. Simulation on actual query gaps (`04 [B]`):",
+      "evidence_table": {
+        "columns": [
+          "Auto-suspend",
+          "Idle hours",
+          "Suspend/resume cycles"
+        ],
+        "rows": [
+          [
+            "600 s (current)",
+            322,
+            1310
+          ],
+          [
+            "300 s",
+            214,
+            2240
+          ],
+          [
+            "120 s",
+            139,
+            3870
+          ],
+          [
+            "60 s",
+            101,
+            4890
+          ]
+        ]
+      },
+      "queries": [
+        "02 [A]",
+        "03 [A]",
+        "04 [B]"
+      ],
+      "why": "A warehouse bills every second it's running, whether or not queries are executing.",
+      "fix": {
+        "summary": "Lower auto-suspend to 60 seconds.",
+        "sql": "ALTER WAREHOUSE BI_WH SET AUTO_SUSPEND = 60;",
+        "rollback": "ALTER WAREHOUSE BI_WH SET AUTO_SUSPEND = 600;",
+        "privilege": "MODIFY on BI_WH"
+      },
+      "savings": {
+        "low": 1700,
+        "high": 2300,
+        "confidence": "High",
+        "formula": "High = (322 − 101) h × 4 credits/h = 884 credits. Low = 884 − (3,580 extra resumes × 60 s × 4 credits/h ≈ 239) = 645 credits. × $2.60."
+      },
+      "risk": "Low",
+      "effort": "Low",
+      "risk_note": "The first dashboard query after an idle minute may be slightly slower (cold cache)",
+      "overlaps": [
+        "F6"
+      ]
+    },
+    {
+      "id": "F2",
+      "title": "`TRANSFORM_WH` was doubled in size for a 21% speed-up",
+      "pattern": "SF2",
+      "resources": [
+        "TRANSFORM_WH"
+      ],
+      "what": "On Nov 3 `TRANSFORM_WH` was resized from Medium to Large (8 credits/hour). The nightly dbt build went from 52 to 41 minutes (0.79×) while the hourly rate doubled.",
+      "evidence": "- `03 [E]`: `ALTER WAREHOUSE TRANSFORM_WH SET WAREHOUSE_SIZE = 'LARGE'` (role `SYSADMIN`, 2026-11-03 09:14).\n- `02 [A]`: 2,240 credits vs. 1,230 in the previous window.\n- `05 [A]`: p90 exec 48 s, no remote spill, 0.3% local spill, < 1% queued. The work isn't scan-bound enough to benefit from a larger warehouse.",
+      "queries": [
+        "03 [E]",
+        "02 [A]",
+        "05 [A]"
+      ],
+      "why": "Each size up doubles credits per hour. It only pays off if runtime halves.",
+      "fix": {
+        "summary": "After F3 removes the hourly full rebuild, return to Medium.",
+        "sql": "ALTER WAREHOUSE TRANSFORM_WH SET WAREHOUSE_SIZE = MEDIUM;",
+        "rollback": "ALTER WAREHOUSE TRANSFORM_WH SET WAREHOUSE_SIZE = LARGE;",
+        "privilege": "MODIFY on TRANSFORM_WH"
+      },
+      "savings": {
+        "low": 1300,
+        "high": 2000,
+        "confidence": "Medium",
+        "formula": "Baseline after F3 (midpoint): 2,240 − 545 = 1,695 credits. Cost at Medium = 1,695 × 0.5 ÷ runtime ratio; measured 0.79, range 0.70–0.90 → 484–753 credits saved."
+      },
+      "risk": "Medium",
+      "effort": "Low",
+      "risk_note": "The nightly build returns to about 52 minutes; confirm it still finishes before the 07:00 dashboard refresh",
+      "overlaps": [
+        "F3"
+      ]
+    },
+    {
+      "id": "F3",
+      "title": "`fct_page_views` is rebuilt from scratch every hour while only 0.006% of it changes",
+      "pattern": "SF6",
+      "resources": [
+        "model.analytics.fct_page_views"
+      ],
+      "what": "The dbt model `model.analytics.fct_page_views` is a `table` model rebuilt 24 times a day (720 full rebuilds, 0 incremental runs). Each run rewrites 1.92 billion rows to add about 108,000 new ones.",
+      "evidence": "- `08 [A]`: 720 `CREATE_TABLE_AS_SELECT` runs, 410 GB scanned per run.\n- `08 [B]`: 610 attributed credits (33% of `TRANSFORM_WH`'s query credits).\n- `08 [C]`: rows written grew from 1.90B to 1.92B over 30 days.",
+      "queries": [
+        "08 [A]",
+        "08 [B]",
+        "08 [C]"
+      ],
+      "why": "Every run pays to recompute two years of history to add one hour of data.",
+      "fix": {
+        "summary": "Make the model incremental (dbt, for the model owner), with a weekly `--full-refresh`. Rollback: revert the commit.",
+        "sql": "{{ config(materialized='incremental', unique_key='page_view_id', incremental_strategy='merge',\n          incremental_predicates=[\"DBT_INTERNAL_DEST.viewed_at >= dateadd(day, -3, current_date)\"]) }}\nselect ... from {{ ref('stg_page_views') }}\n{% if is_incremental() %}\n  where loaded_at > (select max(loaded_at) from {{ this }})\n{% endif %}"
+      },
+      "savings": {
+        "low": 1300,
+        "high": 1600,
+        "confidence": "Medium",
+        "formula": "0.85 credits per full run. Low: per-run cost floored at 20% of a full run (merge overhead) + 4 weekly full refreshes = 126 credits → 484 saved. High: changed fraction 0.00006 × 1.5 → 606 saved.",
+        "assumptions": "No late-arriving page views older than 3 days."
+      },
+      "risk": "Medium",
+      "effort": "Medium",
+      "risk_note": "Late-arriving rows older than 3 days are missed until the weekly full refresh"
+    },
+    {
+      "id": "F4",
+      "title": "`DEV_WH` is a Medium warehouse that idles 72% of the time",
+      "pattern": "SF14",
+      "resources": [
+        "DEV_WH"
+      ],
+      "what": "A development warehouse on Medium with a 900 s auto-suspend; most of its work is small queries (`share_exec_time_small` 0.85).",
+      "evidence": "`02 [A]`: 380 credits, 274 idle. `03 [A]`: `auto_suspend = 900`. `04 [B]`: 68.5 idle hours at 900 s vs. 17.5 at 60 s (+450 cycles). `05 [A]`: p90 exec 6 s.",
+      "queries": [
+        "02 [A]",
+        "03 [A]",
+        "04 [B]",
+        "05 [A]"
+      ],
+      "why": "Idle time and an oversized warehouse both bill at the Medium rate.",
+      "fix": {
+        "summary": "Downsize to Small and set a 60-second auto-suspend.",
+        "sql": "ALTER WAREHOUSE DEV_WH SET WAREHOUSE_SIZE = SMALL AUTO_SUSPEND = 60;",
+        "rollback": "ALTER WAREHOUSE DEV_WH SET WAREHOUSE_SIZE = MEDIUM AUTO_SUSPEND = 900;",
+        "privilege": "MODIFY on DEV_WH"
+      },
+      "savings": {
+        "low": 660,
+        "high": 760,
+        "confidence": "High",
+        "formula": "Auto-suspend: 174–204 credits. Then downsizing on the remaining baseline: 80–88 credits. Total 254–292 credits × $2.60."
+      },
+      "risk": "Low",
+      "effort": "Low"
+    },
+    {
+      "id": "F5",
+      "title": "Auto-clustering rewrites `RAW.EVENTS.EVENTS_RAW` 9 times a month on a key nobody filters by",
+      "pattern": "SF8",
+      "resources": [
+        "RAW.EVENTS.EVENTS_RAW"
+      ],
+      "what": "`EVENTS_RAW` (2.1 TB) is clustered on `event_ts`, a raw timestamp. Continuous Snowpipe inserts keep it churning, so the background service reclustered 19.3 TB in 30 days.",
+      "evidence": "`09 [A]`/`[B]`: 410 credits, `times_reclustered` 9.2. `09 [C]`: 744 reads, all from `DBT_SVC`. `07 [A]`: those queries filter on `loaded_at`, not `event_ts`.",
+      "queries": [
+        "09 [A]",
+        "09 [B]",
+        "09 [C]",
+        "07 [A]"
+      ],
+      "why": "The service keeps re-sorting the table, but no reader benefits from that order.",
+      "fix": {
+        "summary": "Pause reclustering, watch the readers' `scan_ratio` (`07`) for two weeks, then drop the key for good.",
+        "sql": "ALTER TABLE RAW.EVENTS.EVENTS_RAW SUSPEND RECLUSTER;",
+        "rollback": "ALTER TABLE RAW.EVENTS.EVENTS_RAW RESUME RECLUSTER;",
+        "privilege": "OWNERSHIP of the table"
+      },
+      "savings": {
+        "low": 530,
+        "high": 1100,
+        "confidence": "Medium",
+        "formula": "High = all 410 credits. Low = half, allowing for reads that may lose pruning."
+      },
+      "risk": "Low",
+      "effort": "Low"
+    },
+    {
+      "id": "F6",
+      "title": "Looker's maintenance checks wake `BI_WH` every 5 minutes, all night and all weekend",
+      "pattern": "SF4",
+      "resources": [
+        "BI_WH",
+        "LOOKER_SVC"
+      ],
+      "what": "The Looker connection runs its PDT/datagroup trigger checks every 5 minutes, 24/7. After F1, each off-hours check resumes `BI_WH` for about 61 billed seconds.",
+      "evidence": "`04 [C]`: user `LOOKER_SVC`, one fingerprint with 8,640 runs, a median 5.0 minutes apart, 0.4 s average, over all 24 hours of the day. `04 [A]`: idle concentrated 19:00–07:00 and on weekends.",
+      "queries": [
+        "04 [A]",
+        "04 [C]"
+      ],
+      "why": "Each check restarts the warehouse and bills the 60-second minimum.",
+      "fix": {
+        "summary": "In Looker (admin): change the connection's *PDT and Datagroup Maintenance Schedule* from `*/5 * * * *` to business hours, e.g. `*/15 7-19 * * 1-5`. Rollback: restore the old cron."
+      },
+      "savings": {
+        "low": 480,
+        "high": 970,
+        "confidence": "Medium",
+        "formula": "Estimated after F1: 5,472 off-hours checks × 61 s × 4 credits/h = 371 credits (high); low = half."
+      },
+      "risk": "Low",
+      "effort": "Low",
+      "risk_note": "PDTs that must refresh overnight need their own trigger",
+      "overlaps": [
+        "F1"
+      ]
+    },
+    {
+      "id": "F7",
+      "title": "Permanent staging tables pay for 30 days of Time Travel plus Fail-safe on every rebuild",
+      "pattern": "SF13",
+      "resources": [
+        "ANALYTICS.STAGING"
+      ],
+      "what": "23 dbt staging tables in `ANALYTICS.STAGING` are rebuilt daily as **permanent** tables (`transient: false` in `dbt_project.yml`) under a database-level 30-day retention.",
+      "evidence": "`10 [C]`: 690 dropped versions; live active 0.9 TB, but Time Travel 6.8 TB and Fail-safe 1.4 TB.",
+      "queries": [
+        "10 [C]"
+      ],
+      "why": "Every rebuild keeps the previous copy for the retention period, plus 7 days of Fail-safe.",
+      "fix": {
+        "summary": "Remove `+transient: false` for the staging folder (dbt-snowflake's default is transient), or set the schema's retention to 1 day.",
+        "sql": "ALTER SCHEMA ANALYTICS.STAGING SET DATA_RETENTION_TIME_IN_DAYS = 1;",
+        "rollback": "ALTER SCHEMA ANALYTICS.STAGING SET DATA_RETENTION_TIME_IN_DAYS = 30;",
+        "privilege": "OWNERSHIP of the schema"
+      },
+      "savings": {
+        "low": 180,
+        "high": 180,
+        "confidence": "High",
+        "formula": "(1.4 + 6.8 × 29/30) TB × $23. Starts once the old copies age out (~37 days)."
+      },
+      "risk": "Low",
+      "effort": "Low",
+      "risk_note": "Staging tables can always be rebuilt from raw data"
+    },
+    {
+      "id": "F8",
+      "title": "Six tables (4.1 TB) haven't been read in 90 days",
+      "pattern": "SF12",
+      "resources": [
+        "ANALYTICS.BACKUP.ORDERS_2024_Q3"
+      ],
+      "what": "Six large tables with no reads in `ACCESS_HISTORY` for 90 days. The largest is `ANALYTICS.BACKUP.ORDERS_2024_Q3` (1.6 TB).",
+      "evidence": "`11 [A]`: all six with status `UNUSED`.",
+      "queries": [
+        "11 [A]"
+      ],
+      "why": "Unused data still bills as storage every month.",
+      "fix": {
+        "summary": "Confirm with the owners first. Then rename to `<name>_deprecated_20261201` and drop after 30 days; dropped tables stay recoverable with `UNDROP` during their retention period."
+      },
+      "savings": {
+        "low": 94,
+        "high": 94,
+        "confidence": "Low",
+        "formula": "4.1 TB × $23/TB-month."
+      },
+      "risk": "Low",
+      "effort": "Low",
+      "risk_note": "Only after owner confirmation"
+    }
+  ],
+  "looked_fine": [
+    "`LOADING_WH`: Small, 12% idle, 60 s auto-suspend. Sized well.",
+    "Remote spill: no queries. Local spill: 0.4% of queries. Queueing: under 1% of queries on every warehouse.",
+    "Failed work (`12`): 0.8% of warehouse credits, no recurring failures.",
+    "Snowpipe: 60 credits, average file 140 MB (efficient). Serverless tasks: 95 credits, with schedules matching their sources.",
+    "Cloud services: 155 billed credits (2% of spend) on 6 days, mostly from Looker's metadata polling. Recheck after F6.",
+    "Data transfer: negligible (< 0.1 TB)."
+  ],
+  "caveats": [
+    "Rate provided by the user. Storage rate assumed at $23/TB-month.",
+    "Data runs through Nov 29. Per-query attribution excludes idle time and queries under ~100 ms, so F1 and F6 rely on warehouse metering and the gap simulation instead.",
+    "F2 depends on the nightly build's deadline. F3 assumes no updates older than 3 days.",
+    "F8 needs owner confirmation. Reads by data-share consumers aren't visible in this account.",
+    "Human user names are omitted; only service users are shown."
+  ],
+  "method": {
+    "queries_run": "00 [A–F], 01 [A–C], 02 [A], 03 [A][D][E], 04 [A–D] (BI_WH, DEV_WH), 05 [A–D], 06 [A][B], 07 [A][C], 08 [A–C], 09 [A–D], 10 [A–C], 11 [A], 12 [A][B]",
+    "tooling": "costsleuth runner (`sfrun.py`) with the Snowflake Python connector",
+    "role": "COSTSLEUTH_RO"
+  },
+  "run_log": [
+    {
+      "part": "00 [F]",
+      "issue": "QUERY_METERING_HISTORY: object does not exist or not authorized",
+      "action": "No Adaptive Warehouses in the account; skipped 02 [B]"
+    }
+  ],
+  "identifiers": {
+    "warehouse": [
+      "TRANSFORM_WH",
+      "BI_WH",
+      "LOADING_WH",
+      "ADHOC_WH",
+      "DEV_WH"
+    ],
+    "database": [
+      "RAW",
+      "ANALYTICS"
+    ],
+    "schema": [
+      "ANALYTICS.STAGING",
+      "RAW.EVENTS",
+      "ANALYTICS.BACKUP"
+    ],
+    "table": [
+      "RAW.EVENTS.EVENTS_RAW",
+      "ANALYTICS.BACKUP.ORDERS_2024_Q3",
+      "EVENTS_RAW"
+    ],
+    "user": [
+      "LOOKER_SVC",
+      "DBT_SVC"
+    ],
+    "model": [
+      "model.analytics.fct_page_views",
+      "fct_page_views",
+      "stg_page_views"
+    ]
+  }
+}

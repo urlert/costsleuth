@@ -81,6 +81,7 @@ Conventions:
 1. Run the offline checks (no Snowflake account needed):
    ```bash
    python3 -m unittest discover -s tests/snowflake        # runner, allowlist, every query part
+   python3 -m unittest discover -s tests/report           # report renderer (HTML stays self-contained, anonymize)
    pip install sqlglot && python3 tests/snowflake/lint_queries.py   # parse, verified columns, time bounds
    claude plugin validate . --strict                       # packaging
    ```

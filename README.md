@@ -35,7 +35,13 @@ The Snowflake module checks [20 waste patterns](skills/costsleuth/platforms/snow
 - permanent staging tables paying for Fail-safe on every rebuild;
 - jobs that time out every day after running for an hour.
 
-Each finding comes with the query that proves it, the fix with a rollback, and a savings **range** with stated assumptions. See an [example report](examples/snowflake-sample-report.md).
+Each finding comes with the query that proves it, the fix with a rollback, and a savings **range** with stated assumptions.
+
+You get the report as **Markdown** and as **one self-contained HTML file**. The HTML has charts, sortable tables, collapsible evidence, copy buttons on fixes, and a one-page summary view. It makes no network requests, so opening it can't leak data. Both are rendered from a findings JSON that you can keep. The renderer can also:
+- **anonymize** names for wider sharing;
+- **compare two runs** to see which fixes landed.
+
+See the [example report](examples/snowflake-sample-report.md). Download [the HTML version](examples/snowflake-sample-report.html) and open it locally.
 
 ## Platforms
 
@@ -102,6 +108,7 @@ skills/costsleuth/
 ├── safety.md                # read-only rules
 ├── savings.md               # how savings are estimated
 ├── report-template.md       # report structure
+├── report/                  # findings JSON format + renderer (Markdown and self-contained HTML)
 └── platforms/snowflake/
     ├── PLAYBOOK.md          # phases → queries, thresholds, fallbacks, large-account mode
     ├── patterns.md          # waste-pattern catalog (SF1–SF20)
@@ -109,14 +116,15 @@ skills/costsleuth/
     ├── queries/             # 14 read-only SQL files
     └── scripts/sfrun.py     # query runner: one session per batch, read-only allowlist in code
 tests/snowflake/             # offline tests and lint; real-account checklist; trial-account waste kit
-examples/                    # sample report
+tests/report/                # renderer tests
+examples/                    # sample findings JSON and the Markdown/HTML reports rendered from it
 ```
 
 ## Roadmap
 
 - **Databricks:** system billing tables, job vs. all-purpose clusters, auto-termination, Photon/serverless fit, full overwrites vs. MERGE
 - **BigQuery:** on-demand vs. reservations, unpartitioned scans, logical vs. physical storage billing
-- Later: point at the exact dbt model file and draft the fix; a before/after mode ("did my fixes work?"); a cross-platform view
+- Later: point at the exact dbt model file and draft the fix; a cross-platform view
 
 ## Contributing
 

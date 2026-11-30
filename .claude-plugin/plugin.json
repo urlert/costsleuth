@@ -1,6 +1,6 @@
 {
   "name": "costsleuth",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Investigate data platform costs (Snowflake first): find where the money goes, why, and how much could be saved. Read-only; produces a prioritized report with estimated savings.",
   "author": {
     "name": "URLert LLC",

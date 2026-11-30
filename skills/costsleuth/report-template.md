@@ -2,7 +2,9 @@
 
 Write for two readers: a busy manager who reads only the summary, and the engineer who will apply the fixes. Use plain language. Explain platform terms the first time they appear ("credits, Snowflake's unit of compute billing"). Every number must trace back to a query.
 
-Fill in the template below. Replace the guidance in *italics*; delete sections that don't apply, except 4 and 5, which are always present.
+**How to produce it:** record the findings as JSON ([report/findings-format.md](report/findings-format.md)), then render the Markdown and HTML with `report/render_report.py`. The renderer lays out the structure below. Write the Markdown by hand only when you can't run Python.
+
+Either way, the structure and rules below apply. Replace the guidance in *italics*; delete sections that don't apply, except 4 and 5, which are always present.
 
 ---
 

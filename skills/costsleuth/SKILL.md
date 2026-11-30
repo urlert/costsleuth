@@ -85,8 +85,13 @@ Lead with the explanation, not the general audit:
 
 ## Output
 
-- Write the report from [report-template.md](report-template.md). If you can write files, save it as `costsleuth-report-<platform>-<YYYY-MM-DD>.md` in the current directory and tell the user the path. Otherwise, print it.
-- In chat, end with a 3–5 line summary: total spend, the estimated savings range, and the top 3 actions.
+1. **Record the results as data.** Write them in the format in [report/findings-format.md](report/findings-format.md), saved as `costsleuth-findings-<platform>-<YYYY-MM-DD>.json` in the current directory. The content rules come from [report-template.md](report-template.md).
+2. **Render the report:** `python3 <this folder>/report/render_report.py <json> --md <report>.md --html <report>.html`. That produces the Markdown report and a self-contained HTML report (charts, sortable tables, copy buttons; it makes no network requests). On request, add:
+   - `--anonymize`: hashes all names, for sharing beyond the team;
+   - `--summary-only`: a one-page version for managers;
+   - `--compare <previous findings JSON>`: answers "did my fixes work?".
+3. **If you can't run Python,** write the Markdown by hand from the template. If you can't write files at all, print it.
+4. **Tell the user the file paths.** In chat, end with a 3–5 line summary: total spend, the estimated savings range, and the top 3 actions.
 - Fixes are code blocks for the human to review and run, each with a rollback. Never run them yourself.
 
 ## Unsupported platforms (best effort)
